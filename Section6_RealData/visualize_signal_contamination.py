@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-visualize_statistics.py
+visualize_signal_contamination.py
 
-Visualizes the statistical distributions of Coherent (Null) vs Incoherent beams
-to demonstrate the Central Limit Theorem effect.
+Demonstrates the "Signal Contamination" in the Incoherent Beam compared to the Null Beam.
+This explains why Null Flatfielding is preferred even if the baseline noise is slightly higher.
 """
 
 import os
@@ -13,9 +13,8 @@ import astropy.units as u
 from astropy.time import Time
 from astropy.coordinates import SkyCoord, EarthLocation
 from scipy.fftpack import fftshift, fftfreq
-from scipy.stats import norm, chi2
 
-# --- Constants from flatfield_nulls.py ---
+# --- Constants ---
 TSAMP = 5.12e-6
 ISUB = np.arange(201, 221)
 NCHAN = 16
@@ -40,24 +39,21 @@ RXG, RYG = np.meshgrid(np.linspace(-WIDTH, WIDTH, NX, endpoint=True),
 RX = RXG.ravel()
 PTAB = PCEN.spherical_offsets_by(RX * u.deg, RYG.ravel() * u.deg)
 
-
 # --- Helper Functions ---
-
 def build_freqs():
     freqsub = fftshift(fftfreq(NCHAN, d=TSAMP))
     freq_coarse = 100e6 + 195312.5 * ISUB
     return np.ravel(freq_coarse[:, None] + freqsub[None, :])
 
 def compute_weights_local(pcen, ptab, loc, t_center, freqs, stations):
-    # Minimal implementation or import if possible. 
-    # Assuming weights.py is available or we can import from it.
     try:
         from weights import compute_weights
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
     except ImportError:
-        # Fallback: try adding current dir to path
         import sys
-        sys.path.append("cs")
+        import sys
+        import os
+        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
         from weights import compute_weights
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
 
@@ -95,11 +91,6 @@ def incoherent_dynamic(px, freq_slice):
     data = px[:, :, freq_slice]
     return np.sum(np.abs(data)**2, axis=0)
 
-def slice_indices(center, half_width, nspec):
-    start = max(0, center - half_width)
-    end = min(nspec, center + half_width)
-    return np.arange(start, end)
-
 def smooth_by_downsampling(data, time_factor, freq_factor):
     nt, nf = data.shape
     nt_new = (nt // time_factor) * time_factor
@@ -116,8 +107,19 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
         return result
     return upsampled
 
-
 def main():
+    # A&A Style Settings
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
+        "font.size": 12,
+        "axes.labelsize": 12,
+        "axes.titlesize": 12,
+        "xtick.labelsize": 10,
+        "ytick.labelsize": 10,
+        "legend.fontsize": 10,
+    })
+
     if not os.path.exists("px.npy"):
         if os.path.exists("../px.npy"): os.chdir("..")
         elif not os.path.exists("px.npy"): raise FileNotFoundError("px.npy not found")
@@ -130,9 +132,9 @@ def main():
 
     center_idx = np.argmin(RX**2)
     resp_row = beam_response_row(weights, center_idx)
-    neighbors = np.argsort(resp_row)[1:11]
+    neighbors = np.argsort(resp_row)[1:13] # 12 neighbors
     
-    # Peak finding to define OFF region
+    # Peak finding
     bf = np.tensordot(px_dd, np.conj(weights[:, :, center_idx]), axes=([0, 2], [0, 1]))
     power = np.abs(bf)**2
     edge_margin = 200
@@ -140,81 +142,65 @@ def main():
         power[:edge_margin] = 0
         power[-edge_margin:] = 0
     on_idx = int(np.argmax(power))
-    off_idx = max(0, on_idx - 1500)
-    # Use a large OFF slice for good statistics
-    off_slice = slice_indices(off_idx, 500, px_dd.shape[1])
+    
+    # Define a window around the pulse
+    window_size = 300
+    start = max(0, on_idx - window_size)
+    end = min(px_dd.shape[1], on_idx + window_size)
+    time_slice = slice(start, end)
     freq_slice = slice(max(0, freqs.size - 32), freqs.size)
-
+    
     print("Calculating beams...")
-    # 1. Single Null Beam (Coherent, Raw)
-    dyn_null_raw = beam_dynamic(px_dd, weights, neighbors[0], freq_slice)
+    # Target Beam
+    dyn_target = beam_dynamic(px_dd, weights, center_idx, freq_slice)
+    ts_target = np.mean(dyn_target[time_slice, :], axis=1)
     
-    # 2. Incoherent Beam (Raw)
+    # Incoherent Beam
     dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
+    ts_incoh = np.mean(dyn_incoh[time_slice, :], axis=1)
     
-    # 3. Smoothed Null Beam (N=4)
-    dyn_null_smooth4 = smooth_by_downsampling(dyn_null_raw, time_factor=4, freq_factor=1)
+    # Null Beam (12-beam avg, smoothed)
+    null_beams = [beam_dynamic(px_dd, weights, nb, freq_slice) for nb in neighbors]
+    dyn_null = np.mean(null_beams, axis=0)
+    # Smooth heavily to show the "ideal" reference
+    dyn_null_smooth = smooth_by_downsampling(dyn_null, time_factor=64, freq_factor=4)
+    ts_null = np.mean(dyn_null_smooth[time_slice, :], axis=1)
     
-    # 4. Smoothed Null Beam (N=12) - Should match Incoherent (N=12)
-    dyn_null_smooth12 = smooth_by_downsampling(dyn_null_raw, time_factor=12, freq_factor=1)
+    # Normalize for comparison
+    # Normalize by the baseline (median)
+    ts_target_norm = ts_target / np.median(ts_target)
+    ts_incoh_norm = ts_incoh / np.median(ts_incoh)
+    ts_null_norm = ts_null / np.median(ts_null)
     
-    # Extract OFF data
-    data_null_raw = dyn_null_raw[off_slice, :].flatten()
-    data_incoh = dyn_incoh[off_slice, :].flatten()
-    data_null_smooth4 = dyn_null_smooth4[off_slice, :].flatten()
-    data_null_smooth12 = dyn_null_smooth12[off_slice, :].flatten()
+    # Plot
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 8), sharex=True)
     
-    # Normalize by mean
-    norm_null_raw = data_null_raw / np.mean(data_null_raw)
-    norm_incoh = data_incoh / np.mean(data_incoh)
-    norm_null_smooth4 = data_null_smooth4 / np.mean(data_null_smooth4)
-    norm_null_smooth12 = data_null_smooth12 / np.mean(data_null_smooth12)
+    # Top Panel: Target vs Incoherent
+    ax1.plot(ts_target_norm, label='Target Beam', color='black', alpha=0.8)
+    ax1.plot(ts_incoh_norm, label='Incoherent Beam', color='tab:green', lw=2)
+    ax1.set_ylabel("Normalized Intensity")
+    ax1.set_title("Signal Contamination in Incoherent Beam")
+    ax1.legend()
+    ax1.grid(True, alpha=0.3)
     
-    # Statistics
-    print(f"Null Raw: Mean={np.mean(norm_null_raw):.2f}, Std={np.std(norm_null_raw):.2f}")
-    print(f"Incoh:    Mean={np.mean(norm_incoh):.2f}, Std={np.std(norm_incoh):.2f}")
-    print(f"Null S4:  Mean={np.mean(norm_null_smooth4):.2f}, Std={np.std(norm_null_smooth4):.2f}")
-    print(f"Null S12: Mean={np.mean(norm_null_smooth12):.2f}, Std={np.std(norm_null_smooth12):.2f}")
-
-    # Plotting
-    print("Plotting histograms...")
-    # A&A Style
-    plt.rcParams.update({
-        "font.family": "serif",
-        "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
-        "font.size": 12,
-        "axes.labelsize": 12,
-        "axes.titlesize": 12,
-        "xtick.labelsize": 10,
-        "ytick.labelsize": 10,
-        "legend.fontsize": 10,
-    })
+    # Add annotation pointing to the bump in Incoherent
+    peak_loc = np.argmax(ts_incoh_norm)
+    ax1.annotate('Signal Contamination!', xy=(peak_loc, ts_incoh_norm[peak_loc]), 
+                 xytext=(peak_loc+50, ts_incoh_norm[peak_loc]+0.05),
+                 arrowprops=dict(facecolor='red', shrink=0.05))
     
-    plt.figure(figsize=(8, 6))
-    bins = np.linspace(0, 3, 100)
+    # Bottom Panel: Target vs Null
+    ax2.plot(ts_target_norm, label='Target Beam', color='black', alpha=0.8)
+    ax2.plot(ts_null_norm, label='Smoothed Null Beam', color='tab:blue', lw=2)
+    ax2.set_ylabel("Normalized Intensity")
+    ax2.set_title("Signal Purity in Null Beam")
+    ax2.set_xlabel("Time Samples")
+    ax2.legend()
+    ax2.grid(True, alpha=0.3)
     
-    plt.hist(norm_null_raw, bins=bins, density=True, histtype='step', lw=2, 
-             label=f'Coherent Raw (N=1)\n$\sigma$={np.std(norm_null_raw):.2f}', color='tab:blue')
-             
-    plt.hist(norm_null_smooth4, bins=bins, density=True, histtype='step', lw=2, ls='--',
-             label=f'Coherent Smoothed (N=4)\n$\sigma$={np.std(norm_null_smooth4):.2f}', color='tab:orange')
-             
-    plt.hist(norm_null_smooth12, bins=bins, density=True, histtype='step', lw=2, ls='-.',
-             label=f'Coherent Smoothed (N=12)\n$\sigma$={np.std(norm_null_smooth12):.2f}', color='tab:green')
-             
-    plt.hist(norm_incoh, bins=bins, density=True, histtype='stepfilled', alpha=0.3, color='gray',
-             label=f'Incoherent (N=12)\n$\sigma$={np.std(norm_incoh):.2f}')
-    plt.hist(norm_incoh, bins=bins, density=True, histtype='step', lw=2, color='k')
-
-    plt.xlabel("Normalized Intensity ($I / \langle I \\rangle$)")
-    plt.ylabel("Probability Density")
-    plt.title("Statistical Distributions: Coherent vs Incoherent")
-    plt.legend()
-    plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    
-    plt.savefig("statistics_histogram.png", dpi=300)
-    print("Saved statistics_histogram.png")
+    plt.savefig("signal_contamination.png", dpi=300)
+    print("Saved signal_contamination.png")
 
 if __name__ == "__main__":
     main()

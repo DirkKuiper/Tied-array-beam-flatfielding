@@ -10,6 +10,9 @@ from astropy.coordinates import SkyCoord, EarthLocation
 from scipy.fftpack import fft, fftshift, fftfreq
 
 # NOTE: Assumes 'weights.py' exists and contains compute_weights
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
 from weights import compute_weights
 
 # ==========================================

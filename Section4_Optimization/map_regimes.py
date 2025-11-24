@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-visualize_signal_contamination.py
+map_regimes.py
 
-Demonstrates the "Signal Contamination" in the Incoherent Beam compared to the Null Beam.
-This explains why Null Flatfielding is preferred even if the baseline noise is slightly higher.
+Maps the parameter regimes (Number of Beams vs. Smoothing Factor) where
+Null Beam Flatfielding outperforms Incoherent Beam Flatfielding.
 """
 
 import os
@@ -14,7 +14,7 @@ from astropy.time import Time
 from astropy.coordinates import SkyCoord, EarthLocation
 from scipy.fftpack import fftshift, fftfreq
 
-# --- Constants ---
+# --- Constants from flatfield_nulls.py ---
 TSAMP = 5.12e-6
 ISUB = np.arange(201, 221)
 NCHAN = 16
@@ -39,7 +39,9 @@ RXG, RYG = np.meshgrid(np.linspace(-WIDTH, WIDTH, NX, endpoint=True),
 RX = RXG.ravel()
 PTAB = PCEN.spherical_offsets_by(RX * u.deg, RYG.ravel() * u.deg)
 
+
 # --- Helper Functions ---
+
 def build_freqs():
     freqsub = fftshift(fftfreq(NCHAN, d=TSAMP))
     freq_coarse = 100e6 + 195312.5 * ISUB
@@ -51,7 +53,9 @@ def compute_weights_local(pcen, ptab, loc, t_center, freqs, stations):
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
     except ImportError:
         import sys
-        sys.path.append("cs")
+        import sys
+        import os
+        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
         from weights import compute_weights
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
 
@@ -89,6 +93,11 @@ def incoherent_dynamic(px, freq_slice):
     data = px[:, :, freq_slice]
     return np.sum(np.abs(data)**2, axis=0)
 
+def slice_indices(center, half_width, nspec):
+    start = max(0, center - half_width)
+    end = min(nspec, center + half_width)
+    return np.arange(start, end)
+
 def smooth_by_downsampling(data, time_factor, freq_factor):
     nt, nf = data.shape
     nt_new = (nt // time_factor) * time_factor
@@ -104,6 +113,18 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
         if nf_new < nf: result[:, nf_new:] = result[:, nf_new-1:nf_new]
         return result
     return upsampled
+
+def get_snr(timeseries, on_slice, off_slice):
+    on_vals = timeseries[on_slice]
+    off_vals = timeseries[off_slice]
+    
+    peak_val = np.max(on_vals)
+    # Robust noise estimation
+    off_median = np.median(off_vals)
+    mad = np.median(np.abs(off_vals - off_median))
+    sigma = 1.4826 * mad + 1e-9
+    
+    return (peak_val - off_median) / sigma
 
 def main():
     # A&A Style Settings
@@ -130,9 +151,11 @@ def main():
 
     center_idx = np.argmin(RX**2)
     resp_row = beam_response_row(weights, center_idx)
-    neighbors = np.argsort(resp_row)[1:13] # 12 neighbors
     
-    # Peak finding
+    # Get up to 50 neighbors
+    neighbors = np.argsort(resp_row)[1:51]
+    
+    # Peak finding to define ON/OFF regions
     bf = np.tensordot(px_dd, np.conj(weights[:, :, center_idx]), axes=([0, 2], [0, 1]))
     power = np.abs(bf)**2
     edge_margin = 200
@@ -140,65 +163,103 @@ def main():
         power[:edge_margin] = 0
         power[-edge_margin:] = 0
     on_idx = int(np.argmax(power))
+    off_idx = max(0, on_idx - 1500)
     
-    # Define a window around the pulse
-    window_size = 300
-    start = max(0, on_idx - window_size)
-    end = min(px_dd.shape[1], on_idx + window_size)
-    time_slice = slice(start, end)
+    # Define slices for S/N calculation
+    # Narrow ON slice for peak finding
+    on_slice = slice_indices(on_idx, 10, px_dd.shape[1]) 
+    off_slice = slice_indices(off_idx, 500, px_dd.shape[1])
     freq_slice = slice(max(0, freqs.size - 32), freqs.size)
-    
+
     print("Calculating beams...")
     # Target Beam
     dyn_target = beam_dynamic(px_dd, weights, center_idx, freq_slice)
-    ts_target = np.mean(dyn_target[time_slice, :], axis=1)
     
     # Incoherent Beam
     dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
-    ts_incoh = np.mean(dyn_incoh[time_slice, :], axis=1)
     
-    # Null Beam (12-beam avg, smoothed)
-    null_beams = [beam_dynamic(px_dd, weights, nb, freq_slice) for nb in neighbors]
-    dyn_null = np.mean(null_beams, axis=0)
-    # Smooth heavily to show the "ideal" reference
-    dyn_null_smooth = smooth_by_downsampling(dyn_null, time_factor=64, freq_factor=4)
-    ts_null = np.mean(dyn_null_smooth[time_slice, :], axis=1)
+    # Null Beams (Pre-calculate all 50)
+    null_beams_dyn = []
+    for i, nb in enumerate(neighbors):
+        null_beams_dyn.append(beam_dynamic(px_dd, weights, nb, freq_slice))
+        if (i+1) % 10 == 0: print(f"Computed {i+1} null beams")
     
-    # Normalize for comparison
-    # Normalize by the baseline (median)
-    ts_target_norm = ts_target / np.median(ts_target)
-    ts_incoh_norm = ts_incoh / np.median(ts_incoh)
-    ts_null_norm = ts_null / np.median(ts_null)
+    # --- Grid Search Parameters ---
+    n_beams_list = [1, 4, 8, 12, 16, 24, 32, 48]
+    time_factors = [1, 2, 4, 8, 16, 32, 64, 128]
+    freq_factor = 4 # Fixed optimal frequency smoothing
     
-    # Plot
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 8), sharex=True)
+    results_grid = np.zeros((len(n_beams_list), len(time_factors)))
     
-    # Top Panel: Target vs Incoherent
-    ax1.plot(ts_target_norm, label='Target Beam', color='black', alpha=0.8)
-    ax1.plot(ts_incoh_norm, label='Incoherent Beam', color='tab:green', lw=2)
-    ax1.set_ylabel("Normalized Intensity")
-    ax1.set_title("Signal Contamination in Incoherent Beam")
-    ax1.legend()
-    ax1.grid(True, alpha=0.3)
+    print("Starting Grid Search...")
+    for i, n_beams in enumerate(n_beams_list):
+        # Average first n_beams
+        dyn_null_avg_raw = np.mean(null_beams_dyn[:n_beams], axis=0)
+        
+        for j, tf in enumerate(time_factors):
+            # 1. Smooth References
+            dyn_null_ref = smooth_by_downsampling(dyn_null_avg_raw, time_factor=tf, freq_factor=freq_factor)
+            dyn_incoh_ref = smooth_by_downsampling(dyn_incoh, time_factor=tf, freq_factor=freq_factor)
+            
+            # 2. Smooth Target (same factor for fairness/consistency)
+            # Actually, usually we want to keep target resolution high, but for S/N comparison
+            # we should treat the target consistently. Let's smooth target lightly or not at all?
+            # The user's script smoothed target by (16, 2) or (4, 1).
+            # Let's keep target smoothing fixed and light to measure the impact of REFERENCE noise.
+            # Fixed Target Smoothing:
+            TARGET_TF = 4
+            TARGET_FF = 1
+            dyn_target_smooth = smooth_by_downsampling(dyn_target, time_factor=TARGET_TF, freq_factor=TARGET_FF)
+            
+            # 3. Null Flatfield (Division)
+            divisor = dyn_null_ref.copy()
+            divisor[divisor < 1e-9] = 1e-9
+            flat_null = dyn_target_smooth - divisor
+            ts_null = np.mean(flat_null, axis=1)
+            snr_null = get_snr(ts_null, on_slice, off_slice)
+            
+            # 4. Incoherent Flatfield (Subtraction)
+            # Scale factor
+            scale = np.mean(dyn_target_smooth[off_slice]) / (np.mean(dyn_incoh_ref[off_slice]) + 1e-9)
+            flat_incoh = dyn_target_smooth - dyn_incoh_ref * scale
+            ts_incoh = np.mean(flat_incoh, axis=1)
+            snr_incoh = get_snr(ts_incoh, on_slice, off_slice)
+            
+            # 5. Ratio
+            ratio = snr_null / (snr_incoh + 1e-9)
+            results_grid[i, j] = ratio
+            
+            # print(f"N={n_beams}, T={tf} -> Ratio={ratio:.2f}")
+
+    # --- Plotting ---
+    plt.figure(figsize=(10, 8))
     
-    # Add annotation pointing to the bump in Incoherent
-    peak_loc = np.argmax(ts_incoh_norm)
-    ax1.annotate('Signal Contamination!', xy=(peak_loc, ts_incoh_norm[peak_loc]), 
-                 xytext=(peak_loc+50, ts_incoh_norm[peak_loc]+0.05),
-                 arrowprops=dict(facecolor='red', shrink=0.05))
+    # Create heatmap
+    # Flip Y axis so small N is at bottom? No, usually origin='lower' puts index 0 at bottom.
+    # We want N=1 at bottom, N=48 at top.
     
-    # Bottom Panel: Target vs Null
-    ax2.plot(ts_target_norm, label='Target Beam', color='black', alpha=0.8)
-    ax2.plot(ts_null_norm, label='Smoothed Null Beam', color='tab:blue', lw=2)
-    ax2.set_ylabel("Normalized Intensity")
-    ax2.set_title("Signal Purity in Null Beam")
-    ax2.set_xlabel("Time Samples")
-    ax2.legend()
-    ax2.grid(True, alpha=0.3)
+    plt.imshow(results_grid, origin='lower', cmap='RdBu_r', vmin=0.5, vmax=1.5, aspect='auto')
+    cbar = plt.colorbar()
+    cbar.set_label("S/N Ratio (Null / Incoherent)")
     
+    # Axis labels
+    plt.xticks(np.arange(len(time_factors)), time_factors)
+    plt.yticks(np.arange(len(n_beams_list)), n_beams_list)
+    
+    plt.xlabel("Time Smoothing Factor")
+    plt.ylabel("Number of Averaged Beams")
+    plt.title("Flatfielding Performance Regime Map\n(Red = Null Wins, Blue = Incoherent Wins)")
+    
+    # Annotate values
+    for i in range(len(n_beams_list)):
+        for j in range(len(time_factors)):
+            val = results_grid[i, j]
+            color = 'white' if abs(val - 1.0) > 0.2 else 'black'
+            plt.text(j, i, f"{val:.1f}", ha='center', va='center', color=color, fontsize=8)
+            
     plt.tight_layout()
-    plt.savefig("signal_contamination.png", dpi=300)
-    print("Saved signal_contamination.png")
+    plt.savefig("flatfield_regime_map.png", dpi=300)
+    print("Saved flatfield_regime_map.png")
 
 if __name__ == "__main__":
     main()

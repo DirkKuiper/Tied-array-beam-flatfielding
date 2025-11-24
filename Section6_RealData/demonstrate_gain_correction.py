@@ -51,7 +51,9 @@ def compute_weights_local(pcen, ptab, loc, t_center, freqs, stations):
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
     except ImportError:
         import sys
-        sys.path.append("cs")
+        import sys
+        import os
+        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
         from weights import compute_weights
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
 

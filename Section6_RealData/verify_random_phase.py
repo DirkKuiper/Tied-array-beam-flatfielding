@@ -8,6 +8,9 @@ from astropy.coordinates import SkyCoord, EarthLocation
 from scipy.fftpack import fft, fftshift, fftfreq
 
 # Import your existing weight function
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
 from weights import compute_weights
 
 def get_frequency_array(nchan, tsamp, freq_center_hz):

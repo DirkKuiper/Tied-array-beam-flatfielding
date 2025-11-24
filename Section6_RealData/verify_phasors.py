@@ -29,6 +29,9 @@ from astropy.coordinates import SkyCoord, EarthLocation
 
 from scipy.fftpack import fftshift, fftfreq
 
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
 from weights import compute_weights
 
 DM = 26.75

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-map_regimes.py
+verify_correlation.py
 
-Maps the parameter regimes (Number of Beams vs. Smoothing Factor) where
-Null Beam Flatfielding outperforms Incoherent Beam Flatfielding.
+Verifies the hypothesis that averaging more null beams than the number of antennas
+yields diminishing returns due to noise correlation.
 """
 
 import os
@@ -53,7 +53,9 @@ def compute_weights_local(pcen, ptab, loc, t_center, freqs, stations):
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
     except ImportError:
         import sys
-        sys.path.append("cs")
+        import sys
+        import os
+        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
         from weights import compute_weights
         return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
 
@@ -96,6 +98,7 @@ def slice_indices(center, half_width, nspec):
     end = min(nspec, center + half_width)
     return np.arange(start, end)
 
+
 def smooth_by_downsampling(data, time_factor, freq_factor):
     nt, nf = data.shape
     nt_new = (nt // time_factor) * time_factor
@@ -111,18 +114,6 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
         if nf_new < nf: result[:, nf_new:] = result[:, nf_new-1:nf_new]
         return result
     return upsampled
-
-def get_snr(timeseries, on_slice, off_slice):
-    on_vals = timeseries[on_slice]
-    off_vals = timeseries[off_slice]
-    
-    peak_val = np.max(on_vals)
-    # Robust noise estimation
-    off_median = np.median(off_vals)
-    mad = np.median(np.abs(off_vals - off_median))
-    sigma = 1.4826 * mad + 1e-9
-    
-    return (peak_val - off_median) / sigma
 
 def main():
     # A&A Style Settings
@@ -151,9 +142,10 @@ def main():
     resp_row = beam_response_row(weights, center_idx)
     
     # Get up to 50 neighbors
-    neighbors = np.argsort(resp_row)[1:51]
+    neighbors = np.argsort(resp_row)[1:401]
+    print(f"Selected {len(neighbors)} null neighbors.")
     
-    # Peak finding to define ON/OFF regions
+    # Peak finding to define OFF region
     bf = np.tensordot(px_dd, np.conj(weights[:, :, center_idx]), axes=([0, 2], [0, 1]))
     power = np.abs(bf)**2
     edge_margin = 200
@@ -162,102 +154,128 @@ def main():
         power[-edge_margin:] = 0
     on_idx = int(np.argmax(power))
     off_idx = max(0, on_idx - 1500)
-    
-    # Define slices for S/N calculation
-    # Narrow ON slice for peak finding
-    on_slice = slice_indices(on_idx, 10, px_dd.shape[1]) 
+    # Use a large OFF slice for good statistics
     off_slice = slice_indices(off_idx, 500, px_dd.shape[1])
     freq_slice = slice(max(0, freqs.size - 32), freqs.size)
 
     print("Calculating beams...")
-    # Target Beam
-    dyn_target = beam_dynamic(px_dd, weights, center_idx, freq_slice)
-    
-    # Incoherent Beam
-    dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
-    
-    # Null Beams (Pre-calculate all 50)
-    null_beams_dyn = []
+    # Pre-calculate all neighbor beams (only OFF region needed for noise stats)
+    beam_data = []
     for i, nb in enumerate(neighbors):
-        null_beams_dyn.append(beam_dynamic(px_dd, weights, nb, freq_slice))
-        if (i+1) % 10 == 0: print(f"Computed {i+1} null beams")
-    
-    # --- Grid Search Parameters ---
-    n_beams_list = [1, 4, 8, 12, 16, 24, 32, 48]
-    time_factors = [1, 2, 4, 8, 16, 32, 64, 128]
-    freq_factor = 4 # Fixed optimal frequency smoothing
-    
-    results_grid = np.zeros((len(n_beams_list), len(time_factors)))
-    
-    print("Starting Grid Search...")
-    for i, n_beams in enumerate(n_beams_list):
-        # Average first n_beams
-        dyn_null_avg_raw = np.mean(null_beams_dyn[:n_beams], axis=0)
+        dyn = beam_dynamic(px_dd, weights, nb, freq_slice)
+        # Extract OFF region and flatten
+        off_data = dyn[off_slice, :].flatten()
+        # Normalize by mean to remove gain differences
+        off_data /= np.mean(off_data)
+        beam_data.append(off_data)
+        print(f"Computed beam {i+1}/{len(neighbors)}")
         
-        for j, tf in enumerate(time_factors):
-            # 1. Smooth References
-            dyn_null_ref = smooth_by_downsampling(dyn_null_avg_raw, time_factor=tf, freq_factor=freq_factor)
-            dyn_incoh_ref = smooth_by_downsampling(dyn_incoh, time_factor=tf, freq_factor=freq_factor)
-            
-            # 2. Smooth Target (same factor for fairness/consistency)
-            # Actually, usually we want to keep target resolution high, but for S/N comparison
-            # we should treat the target consistently. Let's smooth target lightly or not at all?
-            # The user's script smoothed target by (16, 2) or (4, 1).
-            # Let's keep target smoothing fixed and light to measure the impact of REFERENCE noise.
-            # Fixed Target Smoothing:
-            TARGET_TF = 4
-            TARGET_FF = 1
-            dyn_target_smooth = smooth_by_downsampling(dyn_target, time_factor=TARGET_TF, freq_factor=TARGET_FF)
-            
-            # 3. Null Flatfield (Division)
-            divisor = dyn_null_ref.copy()
-            divisor[divisor < 1e-9] = 1e-9
-            flat_null = dyn_target_smooth - divisor
-            ts_null = np.mean(flat_null, axis=1)
-            snr_null = get_snr(ts_null, on_slice, off_slice)
-            
-            # 4. Incoherent Flatfield (Subtraction)
-            # Scale factor
-            scale = np.mean(dyn_target_smooth[off_slice]) / (np.mean(dyn_incoh_ref[off_slice]) + 1e-9)
-            flat_incoh = dyn_target_smooth - dyn_incoh_ref * scale
-            ts_incoh = np.mean(flat_incoh, axis=1)
-            snr_incoh = get_snr(ts_incoh, on_slice, off_slice)
-            
-            # 5. Ratio
-            ratio = snr_null / (snr_incoh + 1e-9)
-            results_grid[i, j] = ratio
-            
-            # print(f"N={n_beams}, T={tf} -> Ratio={ratio:.2f}")
-
-    # --- Plotting ---
-    plt.figure(figsize=(10, 8))
+    beam_data = np.array(beam_data) # Shape: (N_beams, N_samples)
     
-    # Create heatmap
-    # Flip Y axis so small N is at bottom? No, usually origin='lower' puts index 0 at bottom.
-    # We want N=1 at bottom, N=48 at top.
+    # --- Experiment 1: Noise Reduction vs N_beams ---
+    print("Running Noise Reduction Experiment...")
+    stds = []
+    ks = np.arange(1, len(neighbors) + 1)
     
-    plt.imshow(results_grid, origin='lower', cmap='RdBu_r', vmin=0.5, vmax=1.5, aspect='auto')
-    cbar = plt.colorbar()
-    cbar.set_label("S/N Ratio (Null / Incoherent)")
+    for k in ks:
+        # Average first k beams
+        avg_beam = np.mean(beam_data[:k, :], axis=0)
+        stds.append(np.std(avg_beam))
+        
+    stds = np.array(stds)
     
-    # Axis labels
-    plt.xticks(np.arange(len(time_factors)), time_factors)
-    plt.yticks(np.arange(len(n_beams_list)), n_beams_list)
+    # Theoretical 1/sqrt(k) curve
+    theory = stds[0] / np.sqrt(ks)
     
-    plt.xlabel("Time Smoothing Factor")
-    plt.ylabel("Number of Averaged Beams")
-    plt.title("Flatfielding Performance Regime Map\n(Red = Null Wins, Blue = Incoherent Wins)")
+    # Calculate Incoherent Beam for comparison
+    print("Calculating Incoherent beam...")
+    dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
+    off_data_incoh = dyn_incoh[off_slice, :].flatten()
+    off_data_incoh /= np.mean(off_data_incoh)
+    std_incoh = np.std(off_data_incoh)
     
-    # Annotate values
-    for i in range(len(n_beams_list)):
-        for j in range(len(time_factors)):
-            val = results_grid[i, j]
-            color = 'white' if abs(val - 1.0) > 0.2 else 'black'
-            plt.text(j, i, f"{val:.1f}", ha='center', va='center', color=color, fontsize=8)
-            
+    plt.figure(figsize=(8, 6))
+    plt.plot(ks, stds, 'o-', label='Measured Noise ($\sigma_k$)', color='tab:blue', lw=2)
+    plt.plot(ks, theory, '--', label='Theoretical Uncorrelated ($1/\sqrt{k}$)', color='gray')
+    
+    # Plot Incoherent Baseline
+    plt.axhline(std_incoh, color='tab:green', ls='-.', lw=2, label=f'Incoherent Beam ($\sigma={std_incoh:.3f}$)')
+    
+    # Mark N_ant
+    plt.axvline(12, color='r', ls=':', label='$N_{ant} \\approx 12$')
+    
+    plt.xlabel("Number of Averaged Beams ($k$)")
+    plt.ylabel("Standard Deviation (Normalized)")
+    plt.title("Noise Reduction vs. Number of Beams")
+    plt.legend()
+    plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig("flatfield_regime_map.png", dpi=300)
-    print("Saved flatfield_regime_map.png")
+    plt.savefig("beam_noise_reduction.png", dpi=300)
+    print("Saved beam_noise_reduction.png")
+    
+    # --- Experiment 2: Correlation Matrix ---
+    print("Computing Correlation Matrix...")
+    # Pearson correlation coefficient matrix
+    corr_matrix = np.corrcoef(beam_data)
+    
+    plt.figure(figsize=(8, 7))
+    plt.imshow(corr_matrix, origin='upper', cmap='coolwarm', vmin=0, vmax=1)
+    plt.colorbar(label="Pearson Correlation Coefficient")
+    plt.title("Null Beam Correlation Matrix")
+    plt.xlabel("Beam Index")
+    plt.ylabel("Beam Index")
+    
+    # Add N_ant lines
+    plt.axvline(11.5, color='k', ls='--', alpha=0.5)
+    plt.axhline(11.5, color='k', ls='--', alpha=0.5)
+    plt.text(0.5, 11, "$N_{ant}$ limit", color='k', fontsize=10)
+    
+    plt.tight_layout()
+    plt.savefig("beam_correlation_matrix.png", dpi=300)
+    print("Saved beam_correlation_matrix.png")
+
+    # --- Experiment 3: Noise vs Smoothing Factor ---
+    print("Running Smoothing Comparison Experiment...")
+    # Use the 12-beam average as the "Standard Null Beam"
+    # We need the full dynamic spectrum for smoothing, not just the OFF slice
+    # So we need to reconstruct the 12-beam average dynamic spectrum
+    print("Reconstructing 12-beam average...")
+    null_beams_dyn = []
+    for i in range(12):
+        null_beams_dyn.append(beam_dynamic(px_dd, weights, neighbors[i], freq_slice))
+    dyn_null_avg_12 = np.mean(null_beams_dyn, axis=0)
+    
+    time_factors = [1, 2, 4, 8, 16, 32, 64, 128]
+    stds_null_smooth = []
+    stds_incoh_smooth = []
+    
+    for tf in time_factors:
+        # Smooth Null
+        s_null = smooth_by_downsampling(dyn_null_avg_12, time_factor=tf, freq_factor=1)
+        d_null = s_null[off_slice, :].flatten()
+        d_null /= np.mean(d_null)
+        stds_null_smooth.append(np.std(d_null))
+        
+        # Smooth Incoherent
+        s_incoh = smooth_by_downsampling(dyn_incoh, time_factor=tf, freq_factor=1)
+        d_incoh = s_incoh[off_slice, :].flatten()
+        d_incoh /= np.mean(d_incoh)
+        stds_incoh_smooth.append(np.std(d_incoh))
+        
+    plt.figure(figsize=(8, 6))
+    plt.plot(time_factors, stds_null_smooth, 'o-', label='Smoothed Null (Avg 12)', color='tab:blue')
+    plt.plot(time_factors, stds_incoh_smooth, 's-', label='Smoothed Incoherent', color='tab:green')
+    
+    plt.xscale('log', base=2)
+    plt.yscale('log')
+    plt.xlabel("Time Smoothing Factor")
+    plt.ylabel("Standard Deviation (Normalized)")
+    plt.title("Noise Reduction vs. Smoothing Factor")
+    plt.legend()
+    plt.grid(True, alpha=0.3, which="both")
+    plt.tight_layout()
+    plt.savefig("smoothing_comparison.png", dpi=300)
+    print("Saved smoothing_comparison.png")
 
 if __name__ == "__main__":
     main()
