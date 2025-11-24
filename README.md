@@ -1,4 +1,4 @@
-# Paper Plots Code
+# Flatfielding Paper Plots
 
 This repository contains the code used to generate the plots for the paper.
 
