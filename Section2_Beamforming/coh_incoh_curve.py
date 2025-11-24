@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 
 if __name__ == "__main__":
     # Number of antennas
-    nant = 20
+    nant = 12
 
     # Number of simulations
     nsim = 10000
@@ -23,14 +23,48 @@ if __name__ == "__main__":
     a = 0.5 * np.pi * phase_std
     sinc = np.sinc(a / np.pi)                     # sin(a)/a
     I_k = nant + nant * (nant - 1) * (sinc**2)
-    analytical = np.sqrt(I_k) / nant
+    analytical = I_k / (nant**2)
 
     # Plot
-    fig, ax = plt.subplots()
-    ax.plot(phase_std, coherent_sum / nant, label="Coherent sum")
-    ax.plot(phase_std, analytical, "k--", label="Analytical solution (Eqn. 14)")
-    ax.axhline(np.sqrt(nant) / nant, color="C1", label="Incoherent sum")
-    ax.legend()
-    ax.set_xlabel("Standard deviation in phase (rad)")
-    ax.set_ylabel("Coherency")
-    plt.show()
+    # A&A Style Settings
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
+        "font.size": 14,
+        "axes.labelsize": 16,
+        "axes.titlesize": 16,
+        "xtick.labelsize": 14,
+        "ytick.labelsize": 14,
+        "legend.fontsize": 12,
+        "text.usetex": False # Use mathtext instead of latex for speed/compatibility
+    })
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    
+    # Main curve (Analytical) - Dashed blue line
+    # The user's image shows the analytical curve as the main feature
+    ax.plot(phase_std, analytical, "--", lw=2, color="tab:blue")
+    
+    # Coherent limit (y=1)
+    ax.axhline(1.0, color="gray", ls=":", lw=1)
+    ax.text(4.9, 0.95, "coherent limit (1)", ha="right", va="center", fontsize=12)
+    
+    # Incoherent floor (y=1/N)
+    floor = 1.0 / nant
+    ax.axhline(floor, color="gray", ls=":", lw=1)
+    ax.text(4.9, floor + 0.05, f"incoherent floor (1/$N$ = {floor:.3f})", ha="right", va="bottom", fontsize=12)
+    
+    # Labels
+    ax.set_xlabel(r"$\sigma_{\delta}$ (phase RMS in radians)", fontsize=18)
+    ax.set_ylabel("Normalized gain", fontsize=18)
+    
+    # Ticks
+    ax.tick_params(direction='out', length=6, width=1)
+    
+    # Limits
+    ax.set_ylim(0.01, 1.05)
+    ax.set_xlim(-0.2, 5.2)
+    
+    plt.tight_layout()
+    plt.savefig("coh_to_incoh.png", dpi=300)
+    print("Saved coh_to_incoh.png")
