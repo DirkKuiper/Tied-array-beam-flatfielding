@@ -1,0 +1,14 @@
+# Data files
+*.fits
+*.h5
+*.raw
+*.npy
+
+# Output images
+*.png
+*.pdf
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
