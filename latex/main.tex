@@ -209,13 +209,9 @@ while for the incoherent sum, $k=4N_a$ and
 \end{equation}
 At fixed averaging scale $M$, the incoherent beam therefore has smaller
 fractional noise fluctuations by a factor of order $\sqrt{N_a}$ and a
-distribution that is already very close to Gaussian. In practice the reference
-can be either the incoherent beam itself or a mean over $N_{\mathrm{null}}$
-coherent “null’’ beams; in the latter case the fractional rms scales as
-$\propto 1/\sqrt{N_{\mathrm{null}}M}$ once the null beams are smoothed in
-time/frequency. Either route yields a reference whose variance can be driven
-well below that of a single coherent Target beam. The full derivation of these
-results is given in Appendix~\ref{app:noise_stats}.
+distribution that is already very close to Gaussian. A cross-beam reference that
+is built from many such beams will be extremely stable. The full derivation of
+these results is given in Appendix~\ref{app:noise_stats}.
 
 \subsection{Flatfielding operator and effective S/N}
 
@@ -396,7 +392,7 @@ The following flatfielded spectra are formed:
       I_{\mathrm{null,div}}(t,\nu)
       = \frac{I_{\mathrm{tar}}(t,\nu)}{\langle I_{\mathrm{null}}(t,\nu)\rangle},
   \end{equation}
-  where $\langle I_{\mathrm{null}}\rangle$ is the smoothed average of the ten
+  where $\langle I_{\mathrm{null}}\rangle$ is the smoothed average of the
   null neighbours;
 
   \item an incoherent-flatfielded spectrum using subtraction,
@@ -462,13 +458,13 @@ exponential for intensity), which has a high probability density near zero.
 Using such a noisy reference directly in the denominator generates extreme
 outliers in the flatfielded data.
 
-Figure~\ref{fig:stats_hist} compares the normalized intensity distribution of a single null beam to that of the same beam after increasing amounts of temporal smoothing, and to the incoherent reference. The raw null beam (blue solid) closely follows the theoretical $\chi^2$ distribution with 2 degrees of freedom, showing the expected exponential tail and enhanced probability at low
-intensities that makes it unsuitable for safe division. After smoothing by $N_t=4$ (orange dashed), the distribution narrows significantly. With $N_t=12$ (green dash-dot), it converges toward the incoherent beam (gray filled), which sums 12 independent stations and naturally exhibits a narrow Gaussian-like distribution. The overlaid curves illustrate this evolution but the smoothed null remains slightly broader; full convergence requires either more smoothing or averaging multiple null neighbours.
+Figure~\ref{fig:stats_hist} compares the normalized intensity distribution of a single null beam to that of the same beam after increasing amounts of temporal smoothing, and to the incoherent reference. The raw null beam (blue solid) closely follows the theoretical $\chi^2$ distribution with 4 degrees of freedom, showing the expected exponential tail and enhanced probability at low
+intensities that makes it unsuitable for safe division. After smoothing by $N_t=4$ (orange dashed), the distribution narrows significantly. With $N_t=12$ (green dash-dot), it converges toward the incoherent beam (gray filled), which sums 12 independent stations and naturally exhibits a narrow Gaussian-like distribution; full convergence requires either more smoothing or averaging multiple null neighbours.
 
 \begin{figure}[t]
     \centering
-        \includegraphics[width=\linewidth]{Figures/verification/statistics_histogram.png}
-    \caption{Probability density functions of normalized intensity for null and incoherent beams measured in off-pulse regions. The raw null beam (blue solid) follows the expected $\chi^2$ distribution with 2 degrees of freedom, showing a wide tail and enhanced probability near zero that makes it unsuitable as a divisor. Temporal smoothing by $N=4$ (orange dashed) and $N=12$ (green dash-dot) samples progressively narrows the distribution via the Central Limit Theorem. The incoherent beam (gray filled) sums 12 independent stations and exhibits a naturally narrow Gaussian-like distribution; dotted lines show the corresponding theoretical curves. Smoothing by $N=12$ reduces the null-beam variance by $2.8\times$, bringing it close to but still slightly broader than the incoherent reference unless additional averaging over neighbours is applied.}
+        \includegraphics[width=\linewidth]{Figures/verification/statistics_histogram.png}    
+        \caption{Probability density functions of normalized intensity for null and incoherent beams measured in off-pulse regions. The raw null beam (blue solid) follows the expected $\chi^2$ distribution with 4 degrees of freedom, showing a wide tail and enhanced probability near zero that makes it unsuitable as a divisor. Temporal smoothing by $N=4$ (orange dashed) and $N=12$ (green dash-dot) samples progressively narrows the distribution via the Central Limit Theorem. The incoherent beam (gray filled) sums 12 independent stations and exhibits a naturally narrow Gaussian-like distribution; dotted lines show the corresponding theoretical curves. Smoothing by $N=12$ reduces the null-beam variance by $2.8\times$, bringing it close to the incoherent case.}
     \label{fig:stats_hist}
 \end{figure}
 
@@ -497,9 +493,9 @@ portion of the map; with few null beams or light smoothing, incoherent
 subtraction remains slightly better in pure S/N despite its residual
 self-subtraction.
 
-\begin{figure}[t]
+\begin{figure*}[t]
     \centering
-    \includegraphics[width=\linewidth]{Figures/verification/flatfield_regime_map.png}
+    \includegraphics[width=\textwidth]{Figures/verification/flatfield_regime_map.png}
     \caption{Null vs.\ incoherent flatfielding regimes. The colour scale shows
     the ratio of pulsar S/N obtained with null-beam flatfielding to that
     obtained with incoherent subtraction, as a function of null-beam smoothing
@@ -508,7 +504,7 @@ self-subtraction.
     neighbour count increase, the ratio rises toward and above unity because
     null-division avoids self-subtraction and better suppresses broad RFI.}
     \label{fig:regime_map}
-\end{figure}
+\end{figure*}
 
 \section{Simulations}
 \label{sec:simulations}
@@ -544,15 +540,47 @@ absorbed into the amplitude factors $A_i$.
 
 \subsection{Mathematical setup}
 
-Using the notation and definitions from Sect.~\ref{sec:beamforming} and
-Sect.~\ref{sec:flatfielding}, we evaluate the weighted coherence
-$R_w(\ell,m)$ and normalized power $P_{\rm norm}(\ell,m)=R_w^2$ across the
-74-beam SAP grid. The amplitudes $A_i$ are set by the boresight response
-and the geometric residual phases $\delta_i(\ell,m)$ follow directly from the
-station coordinates as in Eq.~\ref{eq:Ik_expect_general}. Both diagnostics are
-unity at boresight and fall with offset toward the incoherent floor
-set by $N_{\rm eff}$ (Eq.~\ref{eq:Neff}), at which point
-$P_{\rm norm}\rightarrow 1/N_{\rm eff}$ and $R_w\rightarrow 1/\sqrt{N_{\rm eff}}$.
+Using the notation of Sect.~\ref{sec:beamforming}, we consider trial directions
+$(\ell,m)$ across the SAP, with direction cosines defined relative to a chosen
+boresight $(\ell_0,m_0)$. At each trial direction the tied-array voltage is
+\begin{equation}
+    b(\ell,m) = \sum_{i=1}^{N_a} A_i\,e^{\mathrm{i}\delta_i(\ell,m)},
+    \label{eq:map_voltage}
+\end{equation}
+where $A_i$ is a real amplitude scale for station $i$ and $\delta_i$ is the
+residual phase relative to the boresight. The amplitudes are fixed by the
+boresight response,
+\begin{equation}
+    A_i \equiv |V_i(\ell_0,m_0)|,
+\end{equation}
+with $V_i$ the complex station voltage in that direction, and the geometric
+residual phases follow directly from the station coordinates $(u_i,v_i,w_i)$,
+\begin{equation}
+    \delta_i(\ell,m)
+    = 2\pi \Big[ u_i(\ell_0-\ell) + v_i(m_0-m) + w_i(n_0-n) \Big],
+    \label{eq:delta_geom}
+\end{equation}
+where $n=\sqrt{1-\ell^2-m^2}$ and $(\ell_0,m_0,n_0)$ are the boresight direction
+cosines.
+
+From Eq.~\ref{eq:map_voltage} we define two diagnostic maps,
+\begin{align}
+  R_w(\ell,m) &\equiv \frac{|b(\ell,m)|}{\sum_{i=1}^{N_a} A_i}, \\
+  P_{\rm norm}(\ell,m) &\equiv
+  \frac{|b(\ell,m)|^2}{\Big(\sum_{i=1}^{N_a} A_i\Big)^2}
+  \;=\; R_w(\ell,m)^2.
+\end{align}
+Both are unity at boresight and fall as the source offset increases. The
+incoherent floor is set by the effective number of contributing stations,
+\begin{equation}
+  N_{\rm eff}(\ell,m) \equiv
+  \frac{\Big(\sum_{i=1}^{N_a} A_i(\ell,m)\Big)^2}{\sum_{i=1}^{N_a} A_i^2(\ell,m)},
+  \label{eq:Neff}
+\end{equation}
+so that far from boresight, where the residual phases decorrelate,
+\begin{equation}
+  P_{\rm norm}(\ell,m) \rightarrow \frac{1}{N_{\rm eff}(\ell,m)}.
+\end{equation}
 
 \subsection{Diagnostics and interpretation}
 
@@ -563,9 +591,7 @@ incoherent response across the SAP.
 Figure~\ref{fig:coh_maps} shows maps of $R_w(\ell,m)$,
 $P_{\rm norm}(\ell,m)$, and the envelope $\sum_i A_i(\ell,m)$ on a continuous
 grid centred at the boresight. By construction, all maps peak at
-$(\ell_0,m_0)$. Away from boresight, $R_w$ and $P_{\rm norm}$ decrease toward
-the incoherent floor, while the envelope varies smoothly with the station
-primary-beam pattern.
+$(\ell_0,m_0)$.This figure demonstrates that the coherent array gain is confined to a narrow region around the boresight. Beyond this region, $R_w$ and $P_{\rm norm}$ flatten out at the incoherent floor, and the response is dominated entirely by the station's primary-beam envelope (right panel). This confirms that global sky variations will appear -- on average -- identical in these regions regardless of the specific beam steering direction.
 
 \begin{figure*}
   \centering
