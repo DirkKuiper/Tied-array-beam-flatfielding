@@ -15,6 +15,10 @@ from astropy.coordinates import SkyCoord, EarthLocation
 from scipy.fftpack import fftshift, fftfreq
 from scipy.stats import norm, chi2
 
+import sys
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
+from weights import compute_weights
+
 # --- Constants from flatfield_nulls.py ---
 TSAMP = 5.12e-6
 ISUB = np.arange(201, 221)
@@ -48,21 +52,6 @@ def build_freqs():
     freq_coarse = 100e6 + 195312.5 * ISUB
     return np.ravel(freq_coarse[:, None] + freqsub[None, :])
 
-def compute_weights_local(pcen, ptab, loc, t_center, freqs, stations):
-    # Minimal implementation or import if possible. 
-    # Assuming weights.py is available or we can import from it.
-    try:
-        from weights import compute_weights
-        return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
-    except ImportError:
-        # Fallback: try adding current dir to path
-        import sys
-        import sys
-        import os
-        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
-        from weights import compute_weights
-        return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
-
 def dedisperse(px, freqs_hz):
     freqs_mhz = freqs_hz * 1e-6
     ref = freqs_mhz.max()
@@ -71,10 +60,8 @@ def dedisperse(px, freqs_hz):
     shifts = np.rint(delays_sec / sample_dt).astype(int)
     px_dd = np.zeros_like(px)
     for ifreq, shift in enumerate(shifts):
-        if shift > 0:
-            px_dd[:, :-shift, ifreq] = px[:, shift:, ifreq]
-        else:
-            px_dd[:, :, ifreq] = px[:, :, ifreq]
+        # Shift along axis 1 (time axis), not axis 0 (station axis)
+        px_dd[:, :, ifreq] = np.roll(px[:, :, ifreq], -shift, axis=1)
     return px_dd
 
 def beam_response_row(weights, idx):
@@ -83,19 +70,26 @@ def beam_response_row(weights, idx):
     row = np.abs(dot)**2
     return row / (row.max() + 1e-9)
 
-def beam_dynamic(px, weights, beam_idx, freq_slice):
+def beam_dynamic(px, py, weights, beam_idx, freq_slice):
+    """Compute Stokes I dynamic spectrum for a beam."""
     if isinstance(freq_slice, int):
         freq_slice = slice(freq_slice, freq_slice+1)
-    data = px[:, :, freq_slice]
+    data_x = px[:, :, freq_slice]
+    data_y = py[:, :, freq_slice]
     w = np.conj(weights[:, freq_slice, beam_idx])
-    beam = np.sum(data * w[:, None, :], axis=0)
-    return np.abs(beam)**2
+    beam_x = np.sum(data_x * w[:, None, :], axis=0)
+    beam_y = np.sum(data_y * w[:, None, :], axis=0)
+    # Stokes I = |B_x|² + |B_y|²
+    return np.abs(beam_x)**2 + np.abs(beam_y)**2
 
-def incoherent_dynamic(px, freq_slice):
+def incoherent_dynamic(px, py, freq_slice):
+    """Compute Stokes I dynamic spectrum for incoherent sum."""
     if isinstance(freq_slice, int):
         freq_slice = slice(freq_slice, freq_slice+1)
-    data = px[:, :, freq_slice]
-    return np.sum(np.abs(data)**2, axis=0)
+    data_x = px[:, :, freq_slice]
+    data_y = py[:, :, freq_slice]
+    # Stokes I = Σ(|V_x|² + |V_y|²)
+    return np.sum(np.abs(data_x)**2 + np.abs(data_y)**2, axis=0)
 
 def slice_indices(center, half_width, nspec):
     start = max(0, center - half_width)
@@ -120,14 +114,20 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
 
 
 def main():
+    # Determine output path BEFORE any chdir
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    output_dir = os.path.dirname(script_dir)  # Go up one level from Section4_Optimization
+    outfile = os.path.join(output_dir, "statistics_histogram.png")
+    
     if not os.path.exists("px.npy"):
         if os.path.exists("../px.npy"): os.chdir("..")
         elif not os.path.exists("px.npy"): raise FileNotFoundError("px.npy not found")
              
     print("Loading data...")
     px = np.load("px.npy")
+    py = np.load("py.npy")
     freqs = build_freqs()
-    weights = compute_weights_local(PCEN, PTAB, LOC, T_CENTER, freqs, STATIONS)
+    weights = compute_weights(PCEN, PTAB, LOC, T_CENTER, freqs, STATIONS)
     px_dd = dedisperse(px, freqs)
 
     center_idx = np.argmin(RX**2)
@@ -142,17 +142,22 @@ def main():
         power[:edge_margin] = 0
         power[-edge_margin:] = 0
     on_idx = int(np.argmax(power))
-    off_idx = max(0, on_idx - 1500)
-    # Use a large OFF slice for good statistics
-    off_slice = slice_indices(off_idx, 500, px_dd.shape[1])
+    # Set off-pulse region to be between pulse and RFI (roughly 7-17 ms region)
+    # Pulse ~5ms, RFI ~18ms. Start 2ms after pulse peak.
+    off_idx = on_idx + 60  
+    # Use a large OFF slice for good statistics (300 samples = 10ms)
+    off_slice = slice_indices(off_idx, 300, px_dd.shape[1])
     freq_slice = slice(max(0, freqs.size - 32), freqs.size)
 
-    print("Calculating beams...")
-    # 1. Single Null Beam (Coherent, Raw)
-    dyn_null_raw = beam_dynamic(px_dd, weights, neighbors[0], freq_slice)
+    # Dedisperse both polarizations
+    py_dd = dedisperse(py, freqs)
     
-    # 2. Incoherent Beam (Raw)
-    dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
+    print("Calculating beams...")
+    # 1. Single Null Beam (Coherent, Raw) - Stokes I
+    dyn_null_raw = beam_dynamic(px_dd, py_dd, weights, neighbors[0], freq_slice)
+    
+    # 2. Incoherent Beam (Raw) - Stokes I
+    dyn_incoh = incoherent_dynamic(px_dd, py_dd, freq_slice)
     
     # 3. Smoothed Null Beam (N=4)
     dyn_null_smooth4 = smooth_by_downsampling(dyn_null_raw, time_factor=4, freq_factor=1)
@@ -185,38 +190,64 @@ def main():
         "font.family": "serif",
         "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
         "font.size": 12,
-        "axes.labelsize": 12,
-        "axes.titlesize": 12,
-        "xtick.labelsize": 10,
-        "ytick.labelsize": 10,
+        "axes.labelsize": 13,
+        "axes.titlesize": 14,
+        "xtick.labelsize": 11,
+        "ytick.labelsize": 11,
         "legend.fontsize": 10,
     })
     
-    plt.figure(figsize=(8, 6))
-    bins = np.linspace(0, 3, 100)
+    fig, ax = plt.figure(figsize=(10, 6)), plt.gca()
+    bins = np.linspace(0, 3, 80)
+    x_theory = np.linspace(0, 3, 200)
     
-    plt.hist(norm_null_raw, bins=bins, density=True, histtype='step', lw=2, 
-             label=f'Coherent Raw (N=1)\n$\sigma$={np.std(norm_null_raw):.2f}', color='tab:blue')
-             
-    plt.hist(norm_null_smooth4, bins=bins, density=True, histtype='step', lw=2, ls='--',
-             label=f'Coherent Smoothed (N=4)\n$\sigma$={np.std(norm_null_smooth4):.2f}', color='tab:orange')
-             
-    plt.hist(norm_null_smooth12, bins=bins, density=True, histtype='step', lw=2, ls='-.',
-             label=f'Coherent Smoothed (N=12)\n$\sigma$={np.std(norm_null_smooth12):.2f}', color='tab:green')
-             
-    plt.hist(norm_incoh, bins=bins, density=True, histtype='stepfilled', alpha=0.3, color='gray',
-             label=f'Incoherent (N=12)\n$\sigma$={np.std(norm_incoh):.2f}')
-    plt.hist(norm_incoh, bins=bins, density=True, histtype='step', lw=2, color='k')
+   # 1. Raw Coherent (Blue, solid) - Wide exponential-like distribution
+    ax.hist(norm_null_raw, bins=bins, density=True, histtype='step', lw=2.5, 
+             label=f'Null beam (raw, $N=1$)', color='#1f77b4', zorder=3)
+    
+    # 2. Smoothed Coherent N=4 (Orange, dashed)
+    ax.hist(norm_null_smooth4, bins=bins, density=True, histtype='step', lw=2, ls='--',
+             label=f'Null beam (smoothed, $N=4$)', color='#ff7f0e', zorder=4)
+    
+    # 3. Smoothed Coherent N=12 (Green, dash-dot) - Should match incoherent width
+    ax.hist(norm_null_smooth12, bins=bins, density=True, histtype='step', lw=2, ls='-.',
+             label=f'Null beam (smoothed, $N=12$)', color='#2ca02c', zorder=5)
+    
+    # 4. Incoherent (Gray filled + black outline) - Narrow, stable
+    ax.hist(norm_incoh, bins=bins, density=True, histtype='stepfilled', alpha=0.25, 
+             color='gray', zorder=1)
+    ax.hist(norm_incoh, bins=bins, density=True, histtype='step', lw=2.5, 
+             color='black', label=f'Incoherent beam ($N=12$ stations)', zorder=2)
+    
+    # Add theoretical χ² curve for raw coherent (4 DOF for Stokes I)
+    # For normalized χ²: I/<I> ~ χ²(k)/k where k is DOF
+    chi2_4dof = chi2.pdf(x_theory * 4, df=4) * 4  # Scaled for normalization
+    ax.plot(x_theory, chi2_4dof, 'b:', lw=1.5, alpha=0.7, 
+            label='$\\chi^2$ (4 DOF) theory', zorder=6)
 
-    plt.xlabel("Normalized Intensity ($I / \langle I \\rangle$)")
-    plt.ylabel("Probability Density")
-    plt.title("Statistical Distributions: Coherent vs Incoherent")
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
+    # Add Gaussian fit for incoherent
+    mu_incoh, std_incoh = np.mean(norm_incoh), np.std(norm_incoh)
+    gaussian = norm.pdf(x_theory, mu_incoh, std_incoh)
+    ax.plot(x_theory, gaussian, 'k:', lw=1.5, alpha=0.7,
+            label='Gaussian fit (incoherent)', zorder=6)
     
-    plt.savefig("statistics_histogram.png", dpi=300)
-    print("Saved statistics_histogram.png")
+    ax.set_xlabel("Normalized Intensity ($I / \\langle I \\rangle$)", fontsize=13)
+    ax.set_ylabel("Probability Density", fontsize=13)
+    ax.legend(loc='upper right', frameon=True, fancybox=False, shadow=False)
+    ax.grid(True, alpha=0.2, ls='--')
+    ax.set_xlim(0, 3)
+    
+    # Save using the path computed at the beginning (before chdir)
+    plt.savefig(outfile, dpi=300, bbox_inches='tight')
+    print(f"Saved {outfile}")
+    
+    # Print summary statistics
+    print("\n=== Summary Statistics ===")
+    print(f"Null Raw:      σ/μ = {np.std(norm_null_raw)/np.mean(norm_null_raw):.3f}")
+    print(f"Null Smooth 4: σ/μ = {np.std(norm_null_smooth4)/np.mean(norm_null_smooth4):.3f}")
+    print(f"Null Smooth 12:σ/μ = {np.std(norm_null_smooth12)/np.mean(norm_null_smooth12):.3f}")
+    print(f"Incoherent:    σ/μ = {np.std(norm_incoh)/np.mean(norm_incoh):.3f}")
+    print(f"\nKey insight: N=12 smoothing reduces null beam σ/μ by {np.std(norm_null_raw)/np.std(norm_null_smooth12):.1f}×")
 
 if __name__ == "__main__":
     main()

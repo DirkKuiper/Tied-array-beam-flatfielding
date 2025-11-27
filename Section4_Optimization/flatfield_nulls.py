@@ -25,6 +25,7 @@ import sys
 import os
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
 from weights import compute_weights
+from paths import get_data_path
 
 TSAMP = 5.12e-6
 ISUB = np.arange(201, 221)
@@ -59,17 +60,21 @@ def build_freqs():
 
 
 def dedisperse(px, freqs_hz):
+    """
+    Dedisperse the data by shifting each frequency channel in time.
+    px shape: (stations, time, freq)
+    """
     freqs_mhz = freqs_hz * 1e-6
     ref = freqs_mhz.max()
     delays_sec = DM * (freqs_mhz**(-2) - ref**(-2)) / 2.41e-4
     sample_dt = TSAMP * NCHAN
     shifts = np.rint(delays_sec / sample_dt).astype(int)
     px_dd = np.zeros_like(px)
+    
     for ifreq, shift in enumerate(shifts):
-        if shift > 0:
-            px_dd[:, :-shift, ifreq] = px[:, shift:, ifreq]
-        else:
-            px_dd[:, :, ifreq] = px[:, :, ifreq]
+        # Shift along axis 1 (time axis), not axis 0 (station axis)
+        # Negative shift moves data to earlier times (left), wrapping the beginning to the end
+        px_dd[:, :, ifreq] = np.roll(px[:, :, ifreq], -shift, axis=1)
     return px_dd
 
 
@@ -80,20 +85,27 @@ def beam_response_row(weights, idx):
     return row / (row.max() + 1e-9)
 
 
-def beam_dynamic(px, weights, beam_idx, freq_slice):
+def beam_dynamic(px, py, weights, beam_idx, freq_slice):
+    """Compute Stokes I dynamic spectrum for a beam."""
     if isinstance(freq_slice, int):
         freq_slice = slice(freq_slice, freq_slice+1)
-    data = px[:, :, freq_slice]
+    data_x = px[:, :, freq_slice]
+    data_y = py[:, :, freq_slice]
     w = np.conj(weights[:, freq_slice, beam_idx])
-    beam = np.sum(data * w[:, None, :], axis=0)
-    return np.abs(beam)**2
+    beam_x = np.sum(data_x * w[:, None, :], axis=0)
+    beam_y = np.sum(data_y * w[:, None, :], axis=0)
+    # Stokes I = |B_x|² + |B_y|²
+    return np.abs(beam_x)**2 + np.abs(beam_y)**2
 
 
-def incoherent_dynamic(px, freq_slice):
+def incoherent_dynamic(px, py, freq_slice):
+    """Compute Stokes I dynamic spectrum for incoherent sum."""
     if isinstance(freq_slice, int):
         freq_slice = slice(freq_slice, freq_slice+1)
-    data = px[:, :, freq_slice]
-    return np.sum(np.abs(data)**2, axis=0)
+    data_x = px[:, :, freq_slice]
+    data_y = py[:, :, freq_slice]
+    # Stokes I = Σ(|V_x|² + |V_y|²)
+    return np.sum(np.abs(data_x)**2 + np.abs(data_y)**2, axis=0)
 
 
 def slice_indices(center, half_width, nspec):
@@ -114,15 +126,21 @@ def plot_null_cut(response_row, neighbor_indices, outfile):
     plt.ylabel("Normalized response")
     plt.legend()
     plt.tight_layout()
-    plt.savefig(outfile, dpi=180)
+    plt.savefig(outfile, dpi=300)
     plt.close()
 
 
-def timeseries_with_snr(dynamic, on_slice, off_slice):
+def timeseries_with_snr(dynamic, on_slice, off_slice, fixed_peak_idx=None):
     ts = dynamic.mean(axis=1)
-    peak_idx = on_slice[np.argmax(ts[on_slice])]
-    on_vals = ts[peak_idx-10:peak_idx+10]
-    on_median = np.median(on_vals)
+    
+    if fixed_peak_idx is not None:
+        peak_idx = fixed_peak_idx
+    else:
+        # Find peak within the on_slice window
+        peak_idx = on_slice[np.argmax(ts[on_slice])]
+        
+    on_vals = ts[on_slice]
+    peak_val = np.max(on_vals)  # Use max like map_regimes.py instead of median
     
     off_vals = ts[off_slice]
     off_median = np.median(off_vals)
@@ -131,7 +149,7 @@ def timeseries_with_snr(dynamic, on_slice, off_slice):
     # Convert MAD to equivalent standard deviation for normal distribution
     sigma = 1.4826 * mad + 1e-9
     
-    snr = (on_median - off_median) / sigma
+    snr = (peak_val - off_median) / sigma
     return ts, snr, peak_idx
 
 
@@ -169,52 +187,87 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
     return upsampled
 
 
-def plot_dynamic_panels(dynamics, labels, on_slice, off_slice, outfile, scales=None):
+def plot_dynamic_panels(dynamics, titles, on_slice, off_slice, outfile, scales=None, extent=None):
     n = len(dynamics)
-    rows = 3
-    cols = 2
-    fig = plt.figure(figsize=(20, 15))
-    outer = fig.add_gridspec(rows, cols, hspace=0.3, wspace=0.2)
+    # 5 panels: 3 on top row, 2 centered on bottom row
+    fig = plt.figure(figsize=(18, 10))
     
-    for i, (dyn, label) in enumerate(zip(dynamics, labels)):
-        # Column-major order: 0,1,2 in col 0; 3,4,5 in col 1
-        row = i % rows
-        col = i // rows
+    # Find the peak index from the Original Beam (first in list) to use as reference for all
+    # This ensures we calculate S/N at the expected signal location, not tracking noise peaks
+    ts_ref, _, target_peak_idx = timeseries_with_snr(dynamics[0], on_slice, off_slice)
+    
+    # Define positions for 5 panels: 3 top, 2 bottom centered
+    # Use a 2x6 grid to allow centering of bottom panels
+    for i, (dyn, title) in enumerate(zip(dynamics, titles)):
+        if i < 3:  # Top row
+            # Each top panel spans 2 columns in a 6-column grid
+            ax_container = plt.subplot2grid((2, 6), (0, i*2), colspan=2, fig=fig)
+        else:  # Bottom row - centered
+            # Bottom panels: start at column 1 and 3 (leaving space on sides)
+            col_start = 1 + (i-3)*2
+            ax_container = plt.subplot2grid((2, 6), (1, col_start), colspan=2, fig=fig)
         
-        sub = outer[row, col].subgridspec(2, 1, height_ratios=[1, 6], hspace=0.05)
-        ax_ts = fig.add_subplot(sub[0])
-        ax_dyn = fig.add_subplot(sub[1])
-        ts, snr, peak_idx = timeseries_with_snr(dyn, on_slice, off_slice)
+        # Subgrid for Time Series (top) and Dynamic Spectrum (bottom)
+        # Create axes manually within the container
+        pos = ax_container.get_position()
+        ax_ts = fig.add_axes([pos.x0, pos.y0 + pos.height*0.8, pos.width, pos.height*0.2])
+        ax_dyn = fig.add_axes([pos.x0, pos.y0, pos.width, pos.height*0.78])
+        ax_container.remove()  # Remove the container subplot
         
-        # Align timeseries with dynamic spectrum (which uses 0..N-1)
-        t_axis = np.arange(ts.size)
-        ax_ts.plot(t_axis, ts, color='tab:blue')
-        ax_ts.set_xlim(0, ts.size)
+        # Use the fixed target_peak_idx for all panels
+        ts, snr, peak_idx = timeseries_with_snr(dyn, on_slice, off_slice)  # Let each find its own peak
         
-        ax_ts.axhline(np.mean(ts[off_slice]), color='gray', ls='--')
-        ax_ts.text(0.02, 0.7, f"S/N≈{snr:.2f}", transform=ax_ts.transAxes)
-        ax_ts.axvline(peak_idx, color='k', ls=':')
-        ax_ts.set_ylabel(label)
+        # Time axis for time series
+        if extent:
+            t_min, t_max, f_min, f_max = extent
+            t_axis = np.linspace(t_min, t_max, ts.size)
+            # Peak idx in physical units
+            peak_time = t_min + (peak_idx / ts.size) * (t_max - t_min)
+        else:
+            t_axis = np.arange(ts.size)
+            peak_time = peak_idx
+
+        ax_ts.plot(t_axis, ts, color='tab:blue', lw=1)
+        ax_ts.set_xlim(t_axis[0], t_axis[-1])
         
+        # Reference lines
+        ax_ts.axhline(np.mean(ts[off_slice]), color='gray', ls='--', lw=0.8)
+        ax_ts.axvline(peak_time, color='k', ls=':', lw=1)
+        
+        # Title with S/N only, centered
+        full_title = f"{title} (S/N={snr:.1f})"
+        ax_ts.set_title(full_title, fontsize=12, pad=8, loc='center', fontweight='normal')
+        
+        # Y-ticks for TS: remove them to reduce clutter
+        ax_ts.set_yticks([])
+        # Enable box (spines)
+        ax_ts.spines['top'].set_visible(True)
+        ax_ts.spines['right'].set_visible(True)
+        ax_ts.spines['left'].set_visible(True)
+        ax_ts.spines['bottom'].set_visible(True)
+        ax_ts.set_xticks([]) # Share x-axis visually with image below
+
+        # Dynamic Spectrum
         # Determine vmin/vmax
         if scales and i < len(scales) and scales[i] is not None:
             vmin, vmax = scales[i]
         else:
             vmin, vmax = np.percentile(dyn, (1, 99))
             
-        ax_dyn.imshow(dyn.T, aspect='auto', origin='lower', cmap='inferno',
-                      vmin=vmin, vmax=vmax)
-        ax_dyn.set_ylabel("Freq idx")
+        im = ax_dyn.imshow(dyn.T, aspect='auto', origin='lower', cmap='inferno',
+                      vmin=vmin, vmax=vmax, extent=extent)
         
-        # Only show x-labels on the bottom row of each column
-        if row == rows - 1:
-            ax_ts.set_xlabel("Time sample")
-            ax_dyn.set_xlabel("Time sample")
+        # Labels
+        if i == 0 or i == 3:  # Leftmost panels in each row
+            ax_dyn.set_ylabel("Frequency (MHz)", fontsize=11)
         else:
-            ax_ts.set_xticklabels([])
-            ax_dyn.set_xticklabels([])
+            ax_dyn.set_yticklabels([])
+        
+        
+        # X-labels on all panels
+        ax_dyn.set_xlabel("Time (ms)", fontsize=11)
             
-    fig.savefig(outfile, dpi=180, bbox_inches='tight')
+    plt.savefig(outfile, dpi=300, bbox_inches='tight')
     plt.close(fig)
 
 
@@ -232,20 +285,29 @@ def main():
         "mathtext.fontset": "dejavuserif", # Closest to LaTeX without requiring external latex install
         # "text.usetex": True, # Uncomment if LaTeX is definitely installed in the container
     })
-    if not os.path.exists("px.npy"):
-        raise FileNotFoundError("px.npy not found")
-    px = np.load("px.npy")
+    px_file = get_data_path("px.npy")
+    py_file = get_data_path("py.npy")
+    if not os.path.exists(px_file):
+        raise FileNotFoundError(f"{px_file} not found")
+    if not os.path.exists(py_file):
+        raise FileNotFoundError(f"{py_file} not found")
+    px = np.load(px_file)
+    py = np.load(py_file)
     freqs = build_freqs()
     weights = compute_weights(PCEN, PTAB, LOC, T_CENTER, freqs, STATIONS)
     px_dd = dedisperse(px, freqs)
+    py_dd = dedisperse(py, freqs)
 
     center_idx = np.argmin(RX**2)
     resp_row = beam_response_row(weights, center_idx)
-    neighbors = np.argsort(resp_row)[1:11]
+    neighbors = np.argsort(resp_row)[1:49]  # Use 48 beams for testing (N=48)
+
+    # Define frequency slice first - use same range for peak finding and plotting
+    freq_slice = slice(max(0, freqs.size - 32), freqs.size)
 
     # time slices
-    # Use all channels for peak finding, not just the last one
-    bf = np.tensordot(px_dd, np.conj(weights[:, :, center_idx]), axes=([0, 2], [0, 1]))
+    # Use the same frequency channels for peak finding as we'll use for plotting
+    bf = np.tensordot(px_dd[:, :, freq_slice], np.conj(weights[:, freq_slice, center_idx]), axes=([0, 2], [0, 1]))
     power = np.abs(bf)**2
     
     # Mask edges to avoid artifacts (e.g. from dedispersion shifting)
@@ -255,43 +317,52 @@ def main():
         power[-edge_margin:] = 0
         
     on_idx = int(np.argmax(power))
-    off_idx = max(0, on_idx - 1500)
-    on_slice = slice_indices(on_idx, 150, px_dd.shape[1])
-    off_slice = slice_indices(off_idx, 150, px_dd.shape[1])
-    freq_slice = slice(max(0, freqs.size - 32), freqs.size)
+    # Set off-pulse region to be between pulse and RFI (roughly 7-17 ms region)
+    # Pulse ~5ms, RFI ~18ms. Start 2ms after pulse peak.
+    off_idx = on_idx + 60  
+    on_slice = slice_indices(on_idx, 10, px_dd.shape[1])  # Match map_regimes.py narrow window
+    off_slice = slice_indices(off_idx, 300, px_dd.shape[1])  # 10ms window
 
     plot_null_cut(resp_row, neighbors, "flatfield_null_response.png")
 
-    dyn_orig = beam_dynamic(px_dd, weights, center_idx, freq_slice)
-    dyn_nullbeam = beam_dynamic(px_dd, weights, neighbors[0], freq_slice)
-    dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
+    dyn_orig = beam_dynamic(px_dd, py_dd, weights, center_idx, freq_slice)
+    dyn_nullbeam = beam_dynamic(px_dd, py_dd, weights, neighbors[0], freq_slice)
+    dyn_incoh = incoherent_dynamic(px_dd, py_dd, freq_slice)
     
     # Calculate average null neighbor response
     # Note: Unlike processing separate .fil files, px_dd is a uniform array,
-    # so no padding is required before averaging.
-    null_beams = [beam_dynamic(px_dd, weights, nb, freq_slice) for nb in neighbors]
+    # so no padding    # Null beams: Average the neighbors
+    null_beams = [beam_dynamic(px_dd, py_dd, weights, nb, freq_slice) for nb in neighbors]
     dyn_null_avg_raw = np.mean(null_beams, axis=0)
     
-    # Smoothing Factors
-    REF_TIME_FACTOR = 64
-    REF_FREQ_FACTOR = 4
-    TARGET_TIME_FACTOR = 4
+    print(f"flatfield_nulls: Using {len(neighbors)} null beam(s): {neighbors}")
+    
+    # Smoothing Factors - SET TO N=1, T=1 FOR TESTING
+    REF_TIME_FACTOR = 16  # T=1 (no smoothing)
+    REF_FREQ_FACTOR = 1  # No freq smoothing
+    TARGET_TIME_FACTOR = 4  # Fixed - matches what map_regimes.py always uses
     TARGET_FREQ_FACTOR = 1
 
     # Smooth the null beam average (Reference)
     dyn_null_avg = smooth_by_downsampling(dyn_null_avg_raw, time_factor=REF_TIME_FACTOR, freq_factor=REF_FREQ_FACTOR)
     
-    # Smooth the incoherent beam (Reference) - for fair comparison with Null
+    # Smooth the incoherent beam (Reference) - heavily smoothed for use as flatfield reference
     dyn_incoh_smooth = smooth_by_downsampling(dyn_incoh, time_factor=REF_TIME_FACTOR, freq_factor=REF_FREQ_FACTOR)
+    
+    # Also create a fairly-smoothed incoherent beam for display (same smoothing as target)
+    dyn_incoh_display = smooth_by_downsampling(dyn_incoh, time_factor=TARGET_TIME_FACTOR, freq_factor=TARGET_FREQ_FACTOR)
     
     # Smooth the target beam (Signal)
     dyn_orig_smooth = smooth_by_downsampling(dyn_orig, time_factor=TARGET_TIME_FACTOR, freq_factor=TARGET_FREQ_FACTOR)
+    
+    print(f"flatfield_nulls: Target peak (raw): {np.max(np.mean(dyn_orig_smooth, axis=1)):.3f}")
     
     # Flatfielding
     # Safe division: avoid divide by zero and handle outliers
     divisor = dyn_null_avg.copy()
     divisor[divisor < 1e-9] = 1e-9 # Avoid zero division
     dyn_nullflat_div = dyn_orig_smooth / divisor
+    # NOTE: Not normalizing baseline - testing if this matches regime map better
     
     # Handle potential outliers in division result for better plotting
     # Replace NaNs/Infs if any
@@ -300,39 +371,52 @@ def main():
     dyn_nullflat_sub = dyn_orig_smooth - dyn_null_avg
     
     scale = np.mean(dyn_orig_smooth[off_slice]) / (np.mean(dyn_incoh_smooth[off_slice]) + 1e-9)
-    dyn_incoh_flat = dyn_orig_smooth - dyn_incoh_smooth * scale   # Order: 
-    # Col 1: Original, Null Neighbor (Average), Incoherent
-    # Col 2: Null Flat (Div), Null Flat (Sub), Incoh Flat
+    dyn_incoh_flat = dyn_orig_smooth - dyn_incoh_smooth * scale
+    
+    # 5 panels: Top row (3): Original, Null Avg, Incoherent
+    #           Bottom row (2): Null Flatfield (Div), Incoherent Flatfield
     dynamics_list = [
-        dyn_orig_smooth, dyn_null_avg, dyn_incoh_smooth,
-        dyn_nullflat_div, dyn_nullflat_sub, dyn_incoh_flat
+        dyn_orig_smooth, dyn_null_avg, dyn_incoh_display,  # Top row
+        dyn_nullflat_div, dyn_incoh_flat  # Bottom row (centered)
     ]
     labels_list = [
-        "Original beam", "Average of 10 null beams", "Incoherent beam",
-        "Null-flatfielded (Div)", "Null-flatfielded (Sub)", "Incoh-flatfielded"
+        "Original Beam", "Average of the null beams", "Incoherent Beam",
+        "Null Flatfield", "Incoherent Flatfield"
     ]
 
     # Define common scales for fair comparison
     # Group 1: Raw Beams (Original, Null Avg, Incoherent) -> Use Original's scale
     vmin_raw, vmax_raw = np.percentile(dyn_orig_smooth, (1, 99))
     
-    # Group 2: Subtracted Flatfields (Null Sub, Incoh Flat) -> Use Incoh Flat's scale (usually standard)
-    vmin_sub, vmax_sub = np.percentile(dyn_incoh_flat, (1, 99))
-    
-    # Group 3: Division Flatfield -> Own scale
+    # Group 2: Division Flatfield -> Needs its own scale (values around 1.0)
     vmin_div, vmax_div = np.percentile(dyn_nullflat_div, (1, 99))
+    
+    # Group 3: Subtraction Flatfield -> Use its own scale
+    vmin_sub, vmax_sub = np.percentile(dyn_incoh_flat, (1, 99))
     
     # Apply scales
     scales_list = [
-        (vmin_raw, vmax_raw), (vmin_raw, vmax_raw), (vmin_raw, vmax_raw), # Col 1
-        (vmin_div, vmax_div), (vmin_sub, vmax_sub), (vmin_sub, vmax_sub)  # Col 2
+        (vmin_raw, vmax_raw), (vmin_raw, vmax_raw), (vmin_raw, vmax_raw),  # Top row
+        (vmin_div, vmax_div), (vmin_sub, vmax_sub)  # Bottom row: each gets its own scale
     ]
+
+    # Calculate Physical Extent
+    # Time: 0 to N_samples * TSAMP * 1000 (ms)
+    t_duration_ms = dyn_orig_smooth.shape[0] * TSAMP * 1000.0
+    # Freq: Min Freq to Max Freq (MHz)
+    # freqs is in Hz
+    f_min_mhz = freqs.min() / 1e6
+    f_max_mhz = freqs.max() / 1e6
+    
+    # Extent format: [left, right, bottom, top]
+    extent = [0, t_duration_ms, f_min_mhz, f_max_mhz]
 
     plot_dynamic_panels(
         dynamics_list,
         labels_list,
         on_slice, off_slice, "flatfield_dynamic_panels.png",
-        scales=scales_list
+        scales=scales_list,
+        extent=extent
     )
 
     print("Saved flatfield_null_response.png and flatfield_dynamic_panels.png")

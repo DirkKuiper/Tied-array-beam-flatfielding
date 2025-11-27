@@ -1,0 +1,1171 @@
+\documentclass{aa}
+
+\usepackage{graphicx}
+\usepackage{txfonts}
+\usepackage{xcolor}
+\usepackage{upgreek}
+\usepackage{natbib}
+\usepackage{adjustbox}
+\usepackage{gensymb}
+\usepackage[colorlinks,citecolor=blue,urlcolor=blue,filecolor=blue,linkcolor=blue]{hyperref}
+\usepackage{multirow}
+\usepackage{amsmath}
+\renewcommand{\Re}{\rm Re}
+\renewcommand{\Im}{\rm Im}
+
+\begin{document}
+
+   \title{Tied-array beam flatfielding}
+
+    \author{D. Kuiper\inst{1}
+            \and C.\ G.\ Bassa\inst{2}
+            \and Z.\ Pleunis\inst{1,2}
+            \and J.\ W.\ T.\ Hessels\inst{1,2,3,4}}
+    
+    \institute{Anton Pannekoek Institute for Astronomy, University of Amsterdam,
+               Science Park 904, 1098 XH Amsterdam, The Netherlands\label{api}
+               \and
+               ASTRON, Netherlands Institute for Radio Astronomy,
+               Oude Hoogeveensedijk 4, 7991 PD Dwingeloo, The Netherlands\label{astron}
+               \and
+               Trottier Space Institute, McGill University,
+               3550 rue University, Montréal, QC H3A 2A7, Canada
+               \and
+               Department of Physics, McGill University,
+               3600 rue University, Montréal, QC H3A 2T8, Canada}
+
+   \date{Received \today; accepted \today}
+
+   \abstract
+       {Wide-field, low-frequency surveys with instruments such as LOFAR are able to form tens to hundreds of coherent tied-array beams per pointing. These beams share bandpasses, gain variations, and broad-band RFI, yet most pulsar and fast-transient pipelines still treat each beam independently, generating large numbers of RFI-dominated candidates that must be sifted and classified.}
+   {We exploit the spatial redundancy of multi-beam observations to stabilise bandpasses, suppress red noise and broad-band RFI, and reduce single-pulse false positives, without degrading the detectability of genuine astrophysical signals.}
+   {We derive the expected tied-array gain as a function of residual phase dispersion and show how off-beam sources converge toward the incoherent limit. Using chi-squared noise statistics, we analyse the impact of dividing a coherent beam by a cross-beam reference and quantify the smoothing needed for a stable divisor. We then test these predictions using raw LOFAR HBA voltages of PSR~B0329+54, simulations, and real LOTAAS data of PSR~J0250+5854 processed with and without cross-beam flatfielding.}
+   {Once the residual phases decorrelate, outer tied-array beams converge to the incoherent limit set by the effective number of contributing stations, and off-beam sources contribute nearly uniform power across beams after primary-beam effects are accounted for. A suitably smoothed null-beam or multi-beam reference provides a very stable divisor, yielding flatter dynamic spectra and equal or higher pulse signal-to-noise ratio than incoherent subtraction. In LOTAAS data for PSR~J0250+5854, cross-beam flatfielding reduces off-dispersion-measure single-pulse triggers by a factor of about $1.8\times10^{2}$ while preserving the folded profile morphology and peak S/N.}
+   {Flatfielding is a simple, computationally cheap post-beamforming operation that requires no heavy computational resources or additional hardware. For current and future low-frequency facilities with large tied-array mosaics, it offers a direct route to more stable bandpasses, closer-to-Gaussian noise statistics, and order-of-magnitude reductions in single-pulse false positives and downstream classification load at fixed sensitivity.}
+
+   \keywords{}
+
+
+   \maketitle
+
+\section{Introduction}
+Radio time-domain astronomy has entered a regime where wide fields of view, high time resolution, and large bandwidths are routinely combined. Facilities such as LOFAR \citep{haa2013}, CHIME \citep{chi2018}, and MeerKAT \citep{mkt2016} already discover large samples of pulsars and fast radio bursts (FRBs), while the SKA \citep{ska2009} will push this further in both sensitivity and survey speed. At low frequencies, this capability is often realised with dense or multi–element arrays and real-time beamforming, producing tens to hundreds of simultaneous tied-array beams per pointing for pulsar and single-pulse searches \citep[e.g.][]{ngc2017, cal2017, san2019, raj2022}. These beamformed modes deliver unparalleled instantaneous sky coverage, but they also expose a simple fact: imperfections that arise upstream of the beamformer and broad band radio-frequency interference (RFI) tend to imprint simultaneously on all beams at a given time and frequency, and must be controlled if we want to exploit the raw sensitivity.
+
+The main limiting factor is no longer thermal noise alone but the combination of a bright, structured low-frequency sky and an increasingly crowded radio spectrum. Modern observatories operate in environments where RFI from communication networks, aircraft, satellites, and digital electronics is both ubiquitous and dynamic \citep[e.g.][]{off2013, off2015, sat2023, zha2025}. For classical dish arrays, part of this environment is physically shadowed by the telescope structure and the horizon mask of the reflector. In contrast, instruments like LOFAR and SKA1-Low are built from large numbers of small, fixed antennas in sparse stations, with no mechanical horizon shielding \citep{haa2013, low2021}. Every station effectively “watches” most of the visible sky at once, and strong near-horizon transmitters or satellites can illuminate the array through sidelobes and grating lobes in directions that are difficult to model or avoid.
+
+In current pulsar and fast-transient pipelines, RFI is usually handled by masking contaminated parts of the dynamic spectrum in each station or beam stream. Standard tools such as \textsc{rfifind} in \textsc{PRESTO} \cite{ransom2002}, zero-DM and median filters \cite{eat2009}, and more recent IQRM-type algorithms \cite{mor2022} all operate in the time–frequency plane on individual streams, excising time samples or whole channels whose statistics deviate from the local baseline. Machine-learning methods are now consistently used at the candidate stage to down-select single-pulse and periodicity detections, operating on diagnostic plots or engineered features, but again work on a per beam basis \citep[e.g.][]{mor2014,mic2018,aga2020}. These methods are successful at suppressing obvious RFI, but the price is lost bandwidth and exposure time: heavily contaminated channels, persistent birdies, or even whole sub-bands are commonly flagged out of the analysis. At low frequencies, where broad-band and slowly varying contaminants are common, this can significantly reduce the useful band and inflate the variance of the remaining samples, while still leaving large numbers of spurious single-pulse and periodicity candidates that consume storage, computing resources, and human or machine classification effort. While spatial redundancy is sometimes exploited post-detection to localize sources or reject candidates that appear in all beams (e.g., coincidence filters), the signal processing and RFI excision steps leading up to the search almost exclusively treat each tied-array beam independently. Consequently, they fail to exploit the fact that many beams probe nearly the same sky and the same instrument at the same time.
+
+This redundancy follows directly from how coherent tied-array beams are formed \citep[see, e.g.][]{tho2017}. In a coherent tied-array beam, complex voltages from $N_a$ stations are phased and summed towards a chosen direction on the sky. On boresight, the phase-aligned sum yields an array gain that scales as $N_a^2$. As the source moves away from that direction, residual phase errors accumulate and the coherent sum gradually decorrelates, transitioning towards the incoherent limit where the net power scales as $N_a$ instead. For an off-beam point source, the phases at different stations are effectively random, and the expected power contribution in any given beam is just the incoherent sum of station powers, modulated only by the smooth primary-beam envelopes and bandpass shapes of the stations. In other words, apart from the beam(s) that happen to be near the source, all other beams see nearly the same average contribution from that source, folded together with the same instrumental bandpass, sky temperature variations, and broad-band RFI.
+
+Seen from this perspective, a multi-beam observation is not simply a collection of independent dynamic spectra. At each frequency–time sample, the power across beams shares a strong, slowly varying multiplicative component: the common bandpass, gain, and sky temperature structure plus any broad-band, near-field RFI that illuminates the whole station. Genuine astronomical variability from a compact source, by contrast, is confined to a small footprint in beam space set by the tied-array point-spread function. The same is true for many narrow astrophysical signals in dispersion measure (DM) space: an FRB or pulsar pulse is present in one or a few beams at a given DM, while large-scale instrumental drifts appear everywhere.
+
+This observation motivates an analogue of optical flatfielding in beam space: \emph{cross-beam flatfielding}. Instead of treating each tied-array beam in isolation, we use the ensemble of beams to estimate the common multiplicative structure in the data. For each beam and for each time–frequency sample, a mean over the other beams provides a reference that tracks station bandpasses, slow gain drifts, and broad-band RFI that is seen by most beams. Dividing the target beam by this reference removes most of the shared structure while leaving the relative differences between beams intact. For an on-beam astrophysical signal, this operation rescales the pulse amplitude but, provided the reference varies only on timescales longer than the pulse width, does not appreciably distort its morphology; for components that are common across beams, it suppresses both their mean level and their variance.
+
+In this paper we formalize this picture and quantify its consequences for pulsar and single-pulse searches with tied-array beams. First, we derive the expected beam response as a function of residual phase dispersion and show explicitly how the coherent array gain transitions to the incoherent limit for off-beam sources, including the dependence on the rms phase error. This provides a statistical basis for treating off-axis sources and broad-band RFI as approximately uniform contributors across beams. We then define a practical cross-beam flatfielding operator that uses the other beams in a pointing to construct a reference dynamic spectrum for each beam, and we analyze its effect on the per-sample signal-to-noise ratio and on the noise statistics after normalization. We validate these predictions and optimize the flatfielding strategy—specifically the use of dedicated null-beam references—using raw LOFAR HBA voltages of PSR B0329+54, for which we form coherent, incoherent, and null-steering beams offline. To test the underlying assumptions on a survey-wide scale, we simulate a LOFAR-style station with the actual LOTAAS beam geometry as defined by \citet{san2019} and evaluate how the weighted coherence and normalized power behave across the field of view. These simulations confirm that tied-array beams near the boresight remain fully coherent while outer beams quickly converge to the incoherent regime, and that off-beam sources contribute nearly uniform power once the primary-beam envelope is accounted for. Finally, we apply the flatfielding procedure to real LOFAR data from the LOFAR Tied-Array All-Sky Survey, using PSR~J0250+5854 as a case study. In this observation, cross-beam flatfielding reduces the number of single-pulse false positives by almost two orders of magnitude, while preserving the folded pulsar profile and improving the statistical stability of the baseline.
+
+The approach developed here is computationally cheap, requires no additional hardware, and is directly applicable to current and future multi-beam surveys with LOFAR, CHIME SKA1-Low, and other aperture-array telescopes. By exploiting the spatial redundancy inherent in tied-array observations, cross-beam flatfielding complements existing RFI mitigation and calibration schemes, and offers a simple path to more robust transient searches in increasingly crowded radio environments.
+
+In the following, Sect.~\ref{sec:beamforming} reviews tied-array beamforming and the transition from coherent to incoherent response. Sect.~\ref{sec:flatfielding} introduces the flatfielding operator and derives its statistical properties. Sect.~\ref{sec:stations} and Sect.~\ref{sec:simulations} test the assumptions with station-level data and simulations, and Sect.~\ref{sec:realdata} presents a LOTAAS case study demonstrating the impact on real observations. We conclude with implications for future low-frequency arrays and transient pipelines.  
+
+\section{Beamforming}
+\label{sec:beamforming}
+
+In tied-array or phased-array beamforming, the complex sampled voltages $V_i$ from $N_a$ individual antennas or stations are weighted with complex phasors $w_i$ and summed
+\begin{equation}
+    b = \sum_{i=1}^{N_a} w_i V_i,
+    \label{eq:bf_single}
+\end{equation}
+to form the complex voltage of a tied-array beam $b$. For a plane wave incident from a direction with direction cosines $(l,m,n)$, with $n=\sqrt{1-l^2-m^2}$, the geometric phase at station $i$ with coordinates $(u_i,v_i,w_i)$ in units of wavelength is
+\begin{equation}
+    \phi_i = 2\pi (u_i l + v_i m + w_i n),
+\end{equation}
+and the corresponding beamforming weight is $w_i = \exp(-\mathrm{i}\phi_i)$. When multiple beams $b_k$ are formed, Eqn.~\ref{eq:bf_single} generalises to
+\begin{equation}
+    b_k = \sum_{i=1}^{N_a} w_{ik} V_i
+        = \sum_{i=1}^{N_a} \exp\left[-2\pi \mathrm{i} (u_i l_k + v_i m_k + w_i n_k)\right] V_i,
+    \label{eq:bf_multiple}
+\end{equation}
+where each beam $k$ has its own set of direction cosines $(l_k,m_k,n_k)$ and thus its own weights $w_{ik}$.
+
+For a narrowband source with complex voltage at station $i$ written as
+\begin{equation}
+    V_i = A\,\exp(\mathrm{i}\psi_i),
+\end{equation}
+with amplitude $A$ and total phase $\psi_i$, the beam voltage becomes
+\begin{equation}
+    b_k = A \sum_{i=1}^{N_a} \exp\left[\mathrm{i}(\psi_i - \phi_{ik})\right]
+        = A \sum_{i=1}^{N_a} \exp(\mathrm{i}\delta_{ik}),
+\end{equation}
+where
+\begin{equation}
+    \delta_{ik} \equiv \psi_i - \phi_{ik}
+\end{equation}
+is the residual phase between the true source direction and the beam pointing. The detected beam power is
+\begin{equation}
+\label{eq: beam_power}
+    I_k = |b_k|^2
+        = |A|^2 \left|\sum_{i=1}^{N_a} \exp(\mathrm{i}\delta_{ik})\right|^2.
+\end{equation}
+
+To understand how the array response changes as a source moves off the beam centre, we are interested in the expected value $\mathbb{E}[I_k]$ as a function of the residual phase dispersion. Splitting Eqn.~\ref{eq: beam_power} into diagonal and off diagonal terms and averaging over random residual phases gives
+\begin{equation}
+    \mathbb{E}[I_k]
+    = |A|^2 \Big[ N_a + N_a(N_a-1)\,\rho(\sigma_\delta) \Big],
+    \label{eq:Ik_expect_general}
+\end{equation}
+where
+\begin{equation}
+    \rho(\sigma_\delta)
+    \equiv \left|\mathbb{E}\left[\exp(\mathrm{i}\delta)\right]\right|^2
+\end{equation}
+is the complex phase coherence and $\sigma_\delta$ is the rms of the residual phase distribution. For a simple example with $\delta$ uniformly distributed on $[-a,a]$ one finds
+\begin{equation}
+    \mathbb{E}\left[\exp(\mathrm{i}\delta)\right] = \frac{\sin a}{a},
+\end{equation}
+and with $\sigma_\delta^2=a^2/3$ this gives
+\begin{equation}
+    \rho(\sigma_\delta)
+    = \left(\frac{\sin(\sqrt{3}\,\sigma_\delta)}{\sqrt{3}\,\sigma_\delta}\right)^2.
+\end{equation}
+Normalising Eqn.~\ref{eq:Ik_expect_general} by the fully coherent gain $N_a^2 |A|^2$ yields the dimensionless array gain
+\begin{equation}
+    G(\sigma_\delta)
+    \equiv \frac{\mathbb{E}[I_k]}{N_a^2 |A|^2}
+    = \frac{1}{N_a} + \left(1-\frac{1}{N_a}\right)\rho(\sigma_\delta),
+\end{equation}
+which decreases from unity at $\sigma_\delta=0$ to $1/N_a$ in the incoherent limit where the residual phases decorrelate. Figure~\ref{fig:coh_incoh_transition} illustrates this transition for $N_a=20$.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{Figures/beamforming/coh_to_incoh.png}
+    \caption{Normalized array gain as a function of RMS phase error $\sigma_\delta$ for $N=20$. 
+    The response is normalized by $N^2$ to show the transition from the fully coherent limit ($=1$) to the incoherent limit ($=1/N$).}
+    \label{fig:coh_incoh_transition}
+\end{figure}
+
+The key point for this work is that once the residual phase dispersion is large enough that $\rho(\sigma_\delta)\ll 1$, the expected power from a point source in any given beam approaches the incoherent limit
+\begin{equation}
+    \mathbb{E}\{I_k\} \rightarrow N_a\,|A|^2,
+\end{equation}
+independent of the precise beam pointing. Apart from the smooth primary beam envelope encoded in the station amplitudes $A_i$, an off beam source then contributes approximately the same average detected power to every simultaneously formed beam. The same is true for broad band near field RFI that illuminates all stations. Consequently, the per beam dynamic spectra share a common large scale multiplicative structure set by the station bandpasses, sky temperature, and any broad band RFI. This motivates the cross beam normalization developed in Sect.~\ref{sec:flatfielding}, where an average over the other beams at each $(\nu,t)$ is used as a reference estimate of this common structure. The detailed derivation of Eqn.~\ref{eq:Ik_expect_general} is given in Appendix~\ref{app:array_gain}.
+
+\section{Flatfielding}
+\label{sec:flatfielding}
+
+Section~\ref{sec:beamforming} showed that as the residual phase dispersion
+$\sigma_\delta$ increases, the tied-array response transitions from the fully
+coherent to the incoherent limit. In this regime, off-beam sources and broad-band
+RFI contribute nearly the same average detected power to every simultaneously
+formed beam, apart from a smooth primary-beam envelope and slowly varying
+instrumental structure. This implies that at a given frequency and time, the set
+of tied-array beams share a common large-scale multiplicative pattern on top of
+which any genuine astronomical signal appears only in a small subset of beams.
+The goal of flatfielding is to remove this shared structure while preserving
+on-beam signals.
+
+\subsection{Noise statistics in brief}
+
+In pure noise, the complex baseband voltage at a single station and single
+polarization can be written as
+\begin{equation}
+    V = X + \mathrm{i}Y,
+\end{equation}
+with $X$ and $Y$ independent Gaussian variables with zero mean and equal
+variance. The instantaneous power in one polarization is proportional to
+$|V|^2 = X^2 + Y^2$, and Stokes~$I$ for both polarizations is the sum of four
+squared Gaussian components. A single time–frequency sample of station Stokes~$I$
+therefore follows a scaled $\chi^2$ distribution with four degrees of freedom.
+
+For a coherent tied-array beam, complex voltages from $N_a$ stations are summed
+before detection. The sum of Gaussian voltages is again Gaussian, so the coherent
+beam voltage in each polarization is still complex Gaussian and the coherent
+Stokes~$I$ sample is again a scaled $\chi^2_4$ variate, just with a larger
+overall variance due to the coherent gain.
+
+For an incoherent beam, powers are formed per station and then summed. Each
+station power is a scaled $\chi^2_4$ variate, and the incoherent sum of $N_a$
+stations is therefore a scaled $\chi^2_{4N_a}$ variate. At the level of a single
+time–frequency sample, the coherent and incoherent beams thus have different
+noise distributions: a low-degree-of-freedom $\chi^2_4$ for the coherent case,
+and a high-degree-of-freedom $\chi^2_{4N_a}$ for the incoherent sum.
+
+In practice, intensities are averaged in time and frequency before further
+processing. If a single sample follows a $\chi^2_k$ distribution (up to an
+overall scale), the sum of $M$ independent samples follows $\chi^2_{kM}$ and the
+average has mean $\mu \propto k$ and variance $\sigma^2 \propto 2k/M$. The
+fractional rms scales as
+\begin{equation}
+    \frac{\sigma}{\mu} \propto \sqrt{\frac{2}{kM}}.
+\end{equation}
+For the coherent beam, $k=4$ and
+\begin{equation}
+    \left(\frac{\sigma}{\mu}\right)_{\mathrm{coh}}
+    \approx \sqrt{\frac{1}{2M}},
+\end{equation}
+while for the incoherent sum, $k=4N_a$ and
+\begin{equation}
+    \left(\frac{\sigma}{\mu}\right)_{\mathrm{incoh}}
+    \approx \sqrt{\frac{1}{2N_a M}}.
+\end{equation}
+At fixed averaging scale $M$, the incoherent beam therefore has smaller
+fractional noise fluctuations by a factor of order $\sqrt{N_a}$ and a
+distribution that is already very close to Gaussian. In practice the reference
+can be either the incoherent beam itself or a mean over $N_{\mathrm{null}}$
+coherent “null’’ beams; in the latter case the fractional rms scales as
+$\propto 1/\sqrt{N_{\mathrm{null}}M}$ once the null beams are smoothed in
+time/frequency. Either route yields a reference whose variance can be driven
+well below that of a single coherent Target beam. The full derivation of these
+results is given in Appendix~\ref{app:noise_stats}.
+
+\subsection{Flatfielding operator and effective S/N}
+
+Let $I_k(\nu,t)$ be the detected Stokes~$I$ power in beam $k$ at frequency $\nu$
+and time $t$. We model it as
+\begin{equation}
+\label{eq:I_model_compact}
+    I_k(\nu,t) = G_k(\nu,t)\,[\,S_k(\nu,t) + N_k(\nu,t)\,] + C(\nu,t),
+\end{equation}
+where $G_k$ captures slowly varying multiplicative structure (bandpass, gain,
+sky temperature), $C$ is a common additive term across beams, $S_k$ is the
+astrophysical signal, and $N_k$ is zero-mean noise with statistics given above.
+
+For a given beam $k$ we define a cross-beam reference by averaging over the
+other $M_{\mathrm{beam}}-1$ beams,
+\begin{equation}
+\label{eq:ref_mean_compact}
+    \widehat{B}_k(\nu,t)
+    = \frac{1}{M_{\mathrm{beam}}-1}
+      \sum_{\substack{j=1 \\ j\neq k}}^{M_{\mathrm{beam}}} I_j(\nu,t),
+\end{equation}
+and obtain the flatfielded dynamic spectrum
+\begin{equation}
+\label{eq:ff_main_compact}
+    \widetilde{I}_k(\nu,t) = \frac{I_k(\nu,t)}{\widehat{B}_k(\nu,t)}.
+\end{equation}
+
+For an on-beam sample in beam $k_0$ we write
+\begin{equation}
+    I_{k_0} = \mu_{\mathrm{coh}} + S + n,\qquad
+    \widehat{B}_{k_0} = \mu_B + \varepsilon,
+\end{equation}
+where $\mu_{\mathrm{coh}}$ is the coherent-beam mean noise level, $S$ is the
+signal contribution, $n$ is zero-mean coherent noise with variance
+$\sigma_{\mathrm{coh}}^2$, and $\varepsilon$ is the zero-mean fluctuation of
+the reference with variance $\sigma_B^2$. The flatfielded sample is
+\begin{equation}
+    \widetilde{I}_{k_0} = \frac{\mu_{\mathrm{coh}} + S + n}{\mu_B + \varepsilon}.
+\end{equation}
+Expanding to first order in $\varepsilon/\mu_B$ and using that $n$ and
+$\varepsilon$ are independent (beam $k_0$ is excluded from the reference) gives
+\begin{equation}
+    \mathrm{Var}(\widetilde{I}_{k_0})
+    \approx \frac{\sigma_{\mathrm{coh}}^2}{\mu_B^2}
+    + \frac{(\mu_{\mathrm{coh}}+S)^2}{\mu_B^4}\,\sigma_B^2.
+\end{equation}
+
+Using the chi-squared scaling above, the fractional variance of the coherent
+noise is of order $1/(2M)$ while the fractional variance of the reference is of
+order $1/[2N_a M (M_{\mathrm{beam}}-1)]$. Their ratio is approximately
+\begin{equation}
+    \frac{(\mu_{\mathrm{coh}}+S)^2 \sigma_B^2}{\mu_B^2 \sigma_{\mathrm{coh}}^2}
+    \sim \frac{1}{N_a (M_{\mathrm{beam}}-1)},
+\end{equation}
+which is much smaller than unity for realistic arrays. The variance budget of
+the flatfielded beam is therefore dominated by the coherent-beam noise, not by
+the uncertainty in the reference, and the instantaneous S/N loss from dividing
+by a noisy reference is negligible. The main effect of flatfielding is instead
+to remove the large-scale multiplicative structure $G_k$ and $C$, which shrinks
+non-Gaussian wings in the noise distribution and reduces the number of false
+positives at a fixed S/N threshold.
+
+The detailed algebra behind these scalings is given in
+Appendix~\ref{app:noise_stats}. In Sect.~\ref{sec:stations} we test these
+expectations directly using raw voltage data of PSR~B0329+54.
+
+\section{Optimizing flatfielding using raw voltage data}
+\label{sec:stations}
+
+To validate the statistical framework in Sect.~\ref{sec:flatfielding} and to
+optimize the choice of reference beam(s), a short raw-voltage observation of the
+bright pulsar PSR~B0329+54 with the LOFAR HBA was used. In this dataset,
+complex voltages from 12 station halves on the Superterp were recorded over
+20 contiguous subbands around 100\,MHz at the native 5.12\,$\upmu${s} sampling,
+without real-time tied-array beamforming. This allows coherent, incoherent,
+and dedicated ``null'' beams to be formed offline from exactly the same input
+data.
+
+\subsection{Observation and beamforming setup}
+\label{subsec:stations_setup}
+
+From the raw voltages each station is first channelised into fine channels
+using an FFT per subband, yielding per-station spectra
+$V_{x,i}(t,\nu)$ and $V_{y,i}(t,\nu)$ in two orthogonal polarisations. For
+a given sky direction with direction cosines $(l_k,m_k,n_k)$, coherent
+tied-array beams are formed using the phased-array sum
+(Eq.~\ref{eq:bf_multiple}),
+\begin{equation}
+    B_{x,k}(t,\nu) = \sum_i w_i^*(\nu;l_k,m_k,n_k)\,V_{x,i}(t,\nu),
+\end{equation}
+and similarly for $B_{y,k}$. Stokes~$I$ for beam $k$ is then
+\begin{equation}
+    I_k(t,\nu) = |B_{x,k}|^2 + |B_{y,k}|^2.
+\end{equation}
+In parallel an incoherent beam is formed directly from the station powers,
+\begin{equation}
+    I_{\mathrm{incoh}}(t,\nu) = \sum_i \bigl(|V_{x,i}|^2 + |V_{y,i}|^2\bigr).
+\end{equation}
+
+All beams are averaged in time and frequency to a coarser resolution and
+dedispersed in the time domain to the known dispersion measure of
+PSR~B0329+54. From the resulting dynamic spectra an on-pulse window is defined
+around the brightest pulse in the dedispersed time series and an off-pulse
+window is taken from a region free of obvious signal. These windows are used
+consistently in all S/N and on–off power measurements below.
+
+\subsection{Target, null, and incoherent beams}
+\label{subsec:stations_beam_types}
+
+Because the beamforming weights are computed offline, beams can be placed at
+arbitrary positions relative to the compound station pattern. In this test a
+one-dimensional cut is constructed by defining a grid of trial directions
+$\mathrm{d}\alpha$ along right ascension at fixed declination, centred on the
+known position of PSR~B0329+54. For each grid point, a tied-array beamforming
+weight vector is computed, so that a synthetic tied-array beam can be formed
+at every offset.
+
+From this set the following beams are identified:
+
+\begin{itemize}
+  \item \emph{Beam of interest (Target beam):} the coherent tied-array beam
+  steered to the nominal pulsar position (offset closest to zero). This is the
+  beam on which flatfielding performance is evaluated.
+
+  \item \emph{Incoherent reference:} the incoherent sum $I_{\mathrm{incoh}}$,
+  which has stable, high-degree-of-freedom noise (Appendix~\ref{app:noise_stats})
+  but contains the full on-axis pulsar power.
+
+  \item \emph{Null-beam neighbours:} a set of coherent beams located near
+  predicted minima of the compound station response. A normalized coherent
+  response profile along the cut is computed from the weights alone by forming
+  the quadratic form
+  \begin{equation}
+      R(\mathrm{d}\alpha_k) \propto
+      \left| \sum_{i,\nu} w_i^*(\nu;0)\,w_i(\nu;\mathrm{d}\alpha_k) \right|^2,
+  \end{equation}
+  which measures the overlap between the central beam and the beam at offset
+  $\mathrm{d}\alpha_k$. The beam with the highest response defines the Target
+  beam; the ten beams with the smallest normalized response, excluding this
+  central peak, are selected as ``null neighbours''.
+\end{itemize}
+
+Figure~\ref{fig:null_response} shows the resulting response profile along the
+cut. The central peak corresponds to the target beam; the coloured markers
+indicate the 50 null neighbours used to build the null-beam reference. These
+null beams sit in the sidelobe minima of the station response and
+therefore have strong suppression of the on-axis pulsar, while remaining
+sufficiently close in angle to share the same bandpass, gain drifts, and
+broad-band RFI as the target beam.
+
+For arrays with flexible tied-array backends this suggests a straightforward
+survey-design choice: in addition to the main science tiling, one or more
+beams per pointing can be deliberately placed near predicted minima of the
+compound station pattern to act as dedicated null-beam streams for flatfielding.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{Figures/verification/flatfield_null_response.png}
+    \caption{Normalized coherent response along a one-dimensional cut in right
+    ascension through the B0329+54 pointing. The central maximum marks the
+    Target beam. Red dots indicate the null neighbours with the lowest
+    normalized response, which are used to construct the null-beam reference.
+    The horizontal line shows the incoherent baseline.}
+    \label{fig:null_response}
+\end{figure}
+
+\subsection{Dynamic spectra and flatfielding performance}
+\label{subsec:stations_dynamics}
+
+Dynamic spectra are then constructed for the Target beam, the average of the null neighbours, and the incoherent beam. To match typical search-pipeline settings these spectra are smoothed in time and frequency by block averaging. The null-beam average and the incoherent beam are smoothed more strongly than the Target beam, so that their thermal noise is well below the intrinsic noise of the Target beam while still tracking the same large-scale multiplicative
+structure.
+
+The following flatfielded spectra are formed:
+
+\begin{enumerate}
+  \item a null-flatfielded spectrum using division,
+  \begin{equation}
+      I_{\mathrm{null,div}}(t,\nu)
+      = \frac{I_{\mathrm{tar}}(t,\nu)}{\langle I_{\mathrm{null}}(t,\nu)\rangle},
+  \end{equation}
+  where $\langle I_{\mathrm{null}}\rangle$ is the smoothed average of the ten
+  null neighbours;
+
+  \item an incoherent-flatfielded spectrum using subtraction,
+  \begin{equation}
+      I_{\mathrm{incoh,sub}}(t,\nu)
+      = I_{\mathrm{tar}}(t,\nu) - \alpha\,I_{\mathrm{incoh}}(t,\nu),
+  \end{equation}
+  where $\alpha$ is chosen from off-pulse samples to match the mean level of
+  the incoherent reference to that of the Target beam.
+\end{enumerate}
+
+Figure~\ref{fig:dyn_spectra} shows the resulting five-panel diagnostic plot.
+The top row presents the smoothed Target beam, the smoothed average of the ten
+null neighbours, and the smoothed incoherent beam. The bottom row shows the
+corresponding flatfielded spectra obtained by null-division (left) and
+incoherent subtraction (right). For each panel the lower sub-plot is the dynamic
+spectrum and the upper sub-plot shows the frequency-averaged time series and a
+robust S/N estimate based on the median and median absolute deviation in the
+off-pulse window.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{Figures/verification/flatfield_dynamic_panels.png}
+    \caption{Dynamic spectra and time series for B0329+54. Top row: smoothed
+    Target beam (left), smoothed average of the ten null neighbours (centre),
+    and smoothed incoherent beam (right). Bottom row: Target beam after
+    null-division flatfielding (left) and incoherent subtraction (right).
+    In each panel the lower sub-plot shows the dynamic spectrum and the upper
+    sub-plot the frequency-averaged time series with a robust S/N estimate.
+    With the modest smoothing shown here, incoherent subtraction has a slight
+    S/N edge because its reference is less noisy, while null-division preserves
+    more of the pulsar signal and suppresses the broad RFI patch in the
+    lower-right more cleanly. Increasing the null-beam averaging/smoothing
+    shifts the balance further in favour of null-division.}
+    \label{fig:dyn_spectra}
+\end{figure*}
+
+Both flatfielding methods suppress the broad RFI patch in the lower-right corner
+of the Target dynamic spectrum. With the modest smoothing used in
+Fig.~\ref{fig:dyn_spectra}, the incoherent subtraction attains slightly higher
+S/N because its reference is intrinsically less noisy, although it also
+removes a small fraction of the pulsar signal. The null-beam average, by
+construction, carries almost no pulsar power, so null-division avoids
+self-subtraction and removes the RFI patch more completely, but it pays a small
+noise penalty until the null reference is averaged over enough time/frequency
+samples. As the null-beam averaging is increased (as in the regime map), the
+reference noise drops and null-division overtakes incoherent subtraction in S/N
+while retaining cleaner RFI suppression.
+
+This qualitative behaviour is exactly what is expected from the
+$\chi^2$-based noise arguments in Sect.~\ref{sec:flatfielding} and
+Appendix~\ref{app:noise_stats}. To make this connection explicit, we now look
+directly at the intensity distributions and the dependence on smoothing
+parameters.
+
+\subsection{Noise stability and smoothing requirements}
+\label{subsec:stations_noise}
+
+A primary concern with division-based flatfielding is the stability of the
+denominator. As discussed in Appendix~\ref{app:noise_stats}, a single coherent
+null beam at native resolution follows a scaled $\chi^2_4$ distribution (or an
+exponential for intensity), which has a high probability density near zero.
+Using such a noisy reference directly in the denominator generates extreme
+outliers in the flatfielded data.
+
+Figure~\ref{fig:stats_hist} compares the normalized intensity distribution of a single null beam to that of the same beam after increasing amounts of temporal smoothing, and to the incoherent reference. The raw null beam (blue solid) closely follows the theoretical $\chi^2$ distribution with 2 degrees of freedom, showing the expected exponential tail and enhanced probability at low
+intensities that makes it unsuitable for safe division. After smoothing by $N_t=4$ (orange dashed), the distribution narrows significantly. With $N_t=12$ (green dash-dot), it converges toward the incoherent beam (gray filled), which sums 12 independent stations and naturally exhibits a narrow Gaussian-like distribution. The overlaid curves illustrate this evolution but the smoothed null remains slightly broader; full convergence requires either more smoothing or averaging multiple null neighbours.
+
+\begin{figure}[t]
+    \centering
+        \includegraphics[width=\linewidth]{Figures/verification/statistics_histogram.png}
+    \caption{Probability density functions of normalized intensity for null and incoherent beams measured in off-pulse regions. The raw null beam (blue solid) follows the expected $\chi^2$ distribution with 2 degrees of freedom, showing a wide tail and enhanced probability near zero that makes it unsuitable as a divisor. Temporal smoothing by $N=4$ (orange dashed) and $N=12$ (green dash-dot) samples progressively narrows the distribution via the Central Limit Theorem. The incoherent beam (gray filled) sums 12 independent stations and exhibits a naturally narrow Gaussian-like distribution; dotted lines show the corresponding theoretical curves. Smoothing by $N=12$ reduces the null-beam variance by $2.8\times$, bringing it close to but still slightly broader than the incoherent reference unless additional averaging over neighbours is applied.}
+    \label{fig:stats_hist}
+\end{figure}
+
+To quantify when null flatfielding actually outperforms incoherent
+flatfielding, the S/N of the pulsar was measured for a grid of smoothing
+factors and numbers of null neighbours. For each point in this grid the ratio
+\begin{equation}
+    \mathcal{R}_{\mathrm{S/N}} =
+    \frac{\mathrm{S/N}_{\mathrm{null}}}{\mathrm{S/N}_{\mathrm{incoh}}}
+\end{equation}
+was computed, where $\mathrm{S/N}_{\mathrm{null}}$ is the peak S/N in the
+null-flatfielded spectrum and $\mathrm{S/N}_{\mathrm{incoh}}$ is the peak S/N
+after incoherent subtraction with the same total averaging.
+
+The result is summarised in Fig.~\ref{fig:regime_map}. The colour scale shows
+$\mathcal{R}_{\mathrm{S/N}}$ as a function of the null-beam smoothing factor
+and the number of averaged null neighbours. At low averaging the incoherent
+reference keeps a modest S/N edge because it is intrinsically less noisy, even
+though it self-subtracts a small amount of pulsar signal. As the null
+reference is averaged over more neighbours and smoothed more heavily, its
+variance drops and the ratio rises toward or above unity: null-division
+preserves the pulsar signal, avoids self-subtraction, and cleans broad RFI
+more completely. Survey pipelines that already downsample aggressively and can
+average several null beams will therefore lie in or near the null-favouring
+portion of the map; with few null beams or light smoothing, incoherent
+subtraction remains slightly better in pure S/N despite its residual
+self-subtraction.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{Figures/verification/flatfield_regime_map.png}
+    \caption{Null vs.\ incoherent flatfielding regimes. The colour scale shows
+    the ratio of pulsar S/N obtained with null-beam flatfielding to that
+    obtained with incoherent subtraction, as a function of null-beam smoothing
+    factor and the number of null neighbours averaged. Blue indicates higher
+    S/N for incoherent subtraction at low averaging; as smoothing and the null
+    neighbour count increase, the ratio rises toward and above unity because
+    null-division avoids self-subtraction and better suppresses broad RFI.}
+    \label{fig:regime_map}
+\end{figure}
+
+\section{Simulations}
+\label{sec:simulations}
+
+The concept of beam flatfielding relies on the assumption that, for sources
+located outside the main lobe of a tied-array beam, the residual phases at
+different antennas are effectively random and the power response converges
+toward the incoherent limit (Sect.~\ref{sec:beamforming}). The raw-voltage
+experiment in Sect.~\ref{sec:stations} probes this behaviour locally along a
+single one-dimensional cut. To test the same assumptions in a realistic
+wide-field multi-beam geometry, we use an existing low-frequency survey
+configuration as a worked example rather than designing a new layout from
+scratch.
+
+Following \citet{san2019}, each LOFAR Tied-Array All-Sky Survey (LOTAAS)
+pointing is divided into three Sub-Array Pointings (SAPs), arranged on the
+vertices of an equilateral triangle separated by 3\fdg82. Within each SAP the
+correlator and beamformer generate 61 coherently summed survey tied-array
+beams (TABs) in a hexagonal pattern, plus additional pulsar-directed TABs and
+one incoherent beam. The TAB FWHM varies from 0\fdg41 to 0\fdg32 across the
+LOTAAS band, while each SAP has an FWHM of 6\fdg1–4\fdg7. This is typical of
+modern low-frequency pulsar and fast-transient surveys with aperture arrays:
+a dense tiling of coherent TABs across the station primary beam, augmented by
+an incoherent beam for monitoring total power.
+
+In the simulations a single SAP is reproduced with its 61 survey TABs and
+13 pulsar TABs, for a total of 74 tied-array beams. At a single representative
+frequency the weighted coherence $R_w$ and normalized power response
+$P_{\rm norm}$ are evaluated as a function of offset from a chosen boresight.
+The calculation is monochromatic and includes only geometric delays; in real
+data it applies channel by channel, with frequency-dependent station gains
+absorbed into the amplitude factors $A_i$.
+
+\subsection{Mathematical setup}
+
+Using the notation and definitions from Sect.~\ref{sec:beamforming} and
+Sect.~\ref{sec:flatfielding}, we evaluate the weighted coherence
+$R_w(\ell,m)$ and normalized power $P_{\rm norm}(\ell,m)=R_w^2$ across the
+74-beam SAP grid. The amplitudes $A_i$ are set by the boresight response
+and the geometric residual phases $\delta_i(\ell,m)$ follow directly from the
+station coordinates as in Eq.~\ref{eq:Ik_expect_general}. Both diagnostics are
+unity at boresight and fall with offset toward the incoherent floor
+set by $N_{\rm eff}$ (Eq.~\ref{eq:Neff}), at which point
+$P_{\rm norm}\rightarrow 1/N_{\rm eff}$ and $R_w\rightarrow 1/\sqrt{N_{\rm eff}}$.
+
+\subsection{Diagnostics and interpretation}
+
+Three diagnostics are used to illustrate the transition from coherent to
+incoherent response across the SAP.
+
+\paragraph{(i) Boresight-centred maps.}
+Figure~\ref{fig:coh_maps} shows maps of $R_w(\ell,m)$,
+$P_{\rm norm}(\ell,m)$, and the envelope $\sum_i A_i(\ell,m)$ on a continuous
+grid centred at the boresight. By construction, all maps peak at
+$(\ell_0,m_0)$. Away from boresight, $R_w$ and $P_{\rm norm}$ decrease toward
+the incoherent floor, while the envelope varies smoothly with the station
+primary-beam pattern.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/simulations/coh_maps.png}
+  \caption{Boresight-centred diagnostics for one LOTAAS-like SAP:
+  left, weighted coherence $R_w(\ell,m)$; middle, normalized power
+  $P_{\rm norm}(\ell,m)$; right, primary-beam envelope
+  $\sum_i A_i(\ell,m)$ (normalized). The white cross marks the boresight.}
+  \label{fig:coh_maps}
+\end{figure*}
+
+\paragraph{(ii) Per-beam responses.}
+Figure~\ref{fig:beam_scatter} shows the 74 TAB positions within one SAP,
+coloured by the simulated $R_w$ (left) and $P_{\rm norm}$ (right). The red
+star marks the boresight TAB. Beams close to the boresight retain high
+coherence and near-unity normalized power, while beams further out cluster
+around the incoherent level set by $1/N_{\rm eff}$.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/simulations/beam_scatter.png}
+  \caption{TAB layout within one SAP. Each circle marks a TAB at its sky
+  position, coloured by weighted coherence
+  $R_w=|b_k|/\sum_i A_i$ (left) and normalized power
+  $P_{\rm norm}=|b_k|^2/(\sum_i A_i)^2$ (right). The red star marks the
+  boresight TAB. Outer beams converge toward the incoherent limit.}
+  \label{fig:beam_scatter}
+\end{figure*}
+
+\paragraph{(iii) Phase concentration.}
+Figure~\ref{fig:phase_concentration} shows the phase concentration
+\begin{equation}
+    R_k = \left|\frac{1}{N_a}\sum_i e^{j\delta_{ik}}\right|
+\end{equation}
+for each TAB $k$ as a function of angular offset from boresight. Beams near
+the centre retain high concentration ($R_k\simeq1$), while outer beams have
+low $R_k$, consistent with their residual phases being effectively random.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/simulations/phase_concentration.png}
+  \caption{Phase concentration $R_k$ as a function of angular offset from
+  boresight for each TAB. Central beams show high concentration; outer beams
+  have low $R_k$, consistent with random residual phases.}
+  \label{fig:phase_concentration}
+\end{figure}
+
+Together these diagnostics confirm, on an existing wide-field survey geometry,
+the assumption used in Sect.~\ref{sec:flatfielding}: for sources outside the
+main lobe the residual station phases are effectively random and the tied-array
+intensity follows the incoherent limit set by $N_{\rm eff}$. The inputs to
+this calculation are generic (station layout, TAB tiling, coherent weights), so
+the conclusions transfer directly to other multi-beam tied-array surveys with
+similar architectures. This justifies treating off-beam astrophysical sources
+and broad-band RFI as nearly uniform contributors across beams and underpins
+the use of cross-beam normalization in the flatfielding procedure.
+
+\section{Verification on real data: LOTAAS case study of PSR~J0250+5854}
+\label{sec:realdata}
+
+The simulations in Sect.~\ref{sec:simulations} demonstrated that, for sources 
+outside the main lobe, the tied–array power converges toward the incoherent limit.  
+We now confirm this behaviour directly in observational data and assess its impact 
+on single–pulse searches and folded detections in a standard survey pipeline.
+
+\subsection{Measured beam response pattern}
+
+Figure~\ref{fig:beam_layout_real} shows the measured normalized power across all
+tied–array beams within the LOTAAS sub–array pointing containing PSR~J0250+5854.  
+For each beam, we compute the folded S/N of the pulsar at its known period
+($P=23.53$~s) and dispersion measure (DM = 45.2~pc\,cm$^{-3}$), and normalize the
+values to the maximum over all beams.  
+The resulting map reproduces the structure predicted by the simulations
+(Fig.~\ref{fig:beam_scatter}): central beams exhibit a coherent response
+that falls smoothly toward the incoherent floor in the outer beams.  
+This empirical agreement confirms that the random–phase assumption underpinning
+flatfielding holds in real observations, providing a direct observational validation 
+of the simulated behaviour.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/real_data/beam_power_j0250.png}
+  \caption{Measured normalized power across all tied–array beams in the LOTAAS 
+  sub–array pointing containing PSR~J0250+5854. Each circle represents one TAB, 
+  coloured by its folded S/N normalized to the maximum. The red star marks the 
+  pulsar position. The observed beam pattern closely matches the simulated response 
+  in Fig.~\ref{fig:beam_scatter}.}
+  \label{fig:beam_layout_real}
+\end{figure}
+
+\subsection{Single–pulse diagnostics}
+
+Having confirmed that the beam response behaves as expected, we next examine the
+effect of flatfielding on single–pulse search results for the same observation.
+The dataset was processed twice using an otherwise identical pipeline:
+(1) starting from the original tied–array beam, and (2) starting from the same
+beam after applying the cross–beam flatfielding defined in 
+Eq.~(\ref{eq:ff_main_compact}). In both cases the normalization is applied to the
+filterbank data before running \textsc{PRESTO}.
+
+The single–pulse search was carried out using the standard \textsc{PRESTO} pipeline
+\citep{ransom2002}\footnote{\url{https://www.cv.nrao.edu/~sransom/presto/}}, beginning with RFI excision via \texttt{rfifind} and subsequent
+dedispersion into trial DMs using \texttt{prepsubband}. Each dedispersed time series
+was convolved with a range of boxcar filters using \texttt{single\_pulse\_search.py}
+to match pulse widths from a few to several hundred milliseconds, and all detections
+above a threshold of $\mathrm{S/N}=5$ were recorded. The resulting candidate lists were
+then merged and analysed to produce diagnostic plots of S/N, DM, and time
+distributions, enabling a direct comparison between the original and flatfielded data.
+
+Figure~\ref{fig:overview_j0250} summarises the outcome. Each column corresponds 
+to one processing mode (left: original; right: flatfielded). 
+The top row shows S/N histograms, the middle row candidate counts versus DM, 
+and the bottom row the time–DM density of detections.  
+
+Within 10–100~pc\,cm$^{-3}$, the total number of detected events decreases from
+$1.16\times10^{6}$ in the original data to $6.9\times10^{3}$ after flatfielding.
+Off–DM events (i.e.\ $|{\rm DM}-45.2|>0.5$~pc\,cm$^{-3}$) drop from $1.15\times10^{6}$ to
+$6.5\times10^{3}$, corresponding to a factor of $\sim\!1.8\times10^{2}$ reduction in false
+positives. This reflects a strong suppression of spurious broad–band fluctuations, while
+leaving the on–DM signal from PSR~J0250+5854 clearly visible. In terms of the noise
+statistics discussed in Sect.~\ref{sec:flatfielding} and Appendix~\ref{app:noise_stats},
+the flatfielding step removes large–scale multiplicative structure and narrows the
+effective noise distribution at fixed S/N threshold.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=\textwidth]{Figures/real_data/overview.png}
+  \caption{Single–pulse overview for PSR~J0250+5854. \emph{Left:} original TAB; \emph{right:}
+  the same TAB after cross–beam flatfielding. Top: S/N histograms (log–scaled, threshold at S/N=5).
+  Middle: number of candidates vs.\ DM (10–100~pc\,cm$^{-3}$); dashed line indicates the expected
+  DM. Bottom: time vs.\ DM density maps (shared colourbar indicates $\log_{10}N$). Flatfielding
+  suppresses off–DM triggers by more than two orders of magnitude and sharpens the pulsar peak to a
+  narrow feature centred at the true DM.}
+  \label{fig:overview_j0250}
+\end{figure*}
+
+\subsection{Consistency check: periodic folding}
+
+While the primary motivation of flatfielding is to improve single–pulse sensitivity and 
+reduce candidate false positives, it is also important to confirm that the normalization 
+preserves the underlying astrophysical signal. To test this, we fold the same TAB data at 
+the known ephemeris of PSR~J0250+5854 and compare the resulting dynamic spectra and profiles 
+before and after flatfielding (Fig.~\ref{fig:fold_comp}).
+
+The flatfielded data exhibit a markedly steadier baseline across the band and a cleaner
+frequency–summed profile, consistent with the removal of large–scale multiplicative gain
+variations discussed in Sect.~\ref{sec:flatfielding}. The peak S/N remains comparable between the
+two, indicating that the normalization does not alter the pulse amplitude, while the off–pulse
+variance is reduced, yielding a flatter baseline. After RFI excision, the number of usable
+frequency channels increases from 586 of 648 (90.4\%) to 618 of 648 (95.4\%), corresponding to an
+improvement of 32 channels (+4.9 percentage points) and a factor 2.1 reduction in flagged channels.
+Together, these results confirm that flatfielding preserves the intrinsic pulse morphology while
+producing data of higher statistical quality.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.48\textwidth]{Figures/real_data/folded_ff.png}\hfill
+  \includegraphics[width=0.48\textwidth]{Figures/real_data/folded_og.png}
+  \caption{Folded dynamic spectra and frequency–summed profiles for PSR~J0250+5854.
+  \emph{Left:} flatfielded data; \emph{right:} original.
+  Both are dedispersed to the known DM and folded at the ephemeris period.
+  Flatfielding regularises the bandpass and stabilises the baseline across the band,
+  producing a cleaner frequency–summed profile at comparable peak S/N.}
+  \label{fig:fold_comp}
+\end{figure*}
+
+\section{Discussion and conclusions}
+\label{sec:discussion}
+
+The goal of this work was to quantify and exploit the spatial redundancy of
+multi--beam tied--array observations for time--domain searches. We showed that for
+sources outside the main lobe of a coherent tied--array beam, the residual phases
+between stations are effectively random and the array response converges toward the
+incoherent limit. In this regime, off--beam point sources and broad--band,
+near--field RFI contribute nearly uniform power to every simultaneously formed
+beam, modulated only by the slowly varying station primary beams and bandpasses.
+This motivates a cross--beam normalization, or flatfielding, in which the dynamic
+spectrum of each beam is divided by a reference constructed from the other beams.
+
+Using a simple statistical model for coherent and incoherent beams
+(Sect.~\ref{sec:flatfielding} and Appendix~\ref{app:noise_stats}), we derived
+the expected impact of such a normalization on the noise properties and the
+effective signal--to--noise ratio. The key point is that coherent beams have
+low--degree--of--freedom $\chi^2$ noise, whereas an incoherent sum, or a suitably
+smoothed average over many beams, approaches a high--degree--of--freedom
+$\chi^2$ distribution with much smaller fractional fluctuations. As a result, once
+the reference has been averaged over a modest number of beams and over the
+time--frequency scales already used in standard search pipelines, the additional
+variance introduced by dividing by a noisy reference is negligible compared to the
+intrinsic noise of the target coherent beam. The dominant effect of
+flatfielding is then the removal of large--scale multiplicative structure, which
+shrinks non--Gaussian wings in the noise distribution at fixed S/N threshold.
+
+We tested these expectations in two complementary regimes. First, we used raw
+voltages of PSR~B0329+54 to form coherent, incoherent, and deliberately placed
+``null'' beams offline (Sect.~\ref{sec:stations}). This allowed us to construct
+null--beam references that strongly suppress the on--axis pulsar while sharing the
+same bandpass, gain drifts, and broad--band RFI as the target beam. We compared
+null--division, null--subtraction, and incoherent--subtraction flatfielding
+schemes. In this observation the incoherent subtraction retained a modest S/N
+advantage except when the null reference was both heavily smoothed and averaged
+over many neighbours, where the two approaches converged to within a few per cent
+(Fig.~\ref{fig:regime_map}). This reflects the higher thermal noise of individual
+null beams; aggressive smoothing is needed before division avoids a noise penalty.
+When only a handful of null beams or light smoothing are available, incoherent
+subtraction is therefore the safer default, while deep smoothing can recover parity
+with null division.
+
+Second, we simulated a full LOTAAS--style sub--array pointing using the actual
+tied--array beam geometry (Sect.~\ref{sec:simulations}). These simulations
+confirm that beams near the pointing centre remain fully coherent, while outer
+beams rapidly converge to the incoherent limit once the station primary--beam
+envelope is accounted for (Figs.~\ref{fig:coh_maps}--\ref{fig:phase_concentration}).
+The per--beam coherence and normalized power cluster into two regimes: a small
+set of highly coherent central beams and a much larger set of outer beams whose
+responses are effectively incoherent. This is the configuration in which
+cross--beam flatfielding is most powerful: a few beams carry most of the on--axis
+signal, while the majority provide a stable estimate of the common multiplicative
+structure.
+
+We then applied cross--beam flatfielding to real LOTAAS data of the ultra--slow
+pulsar PSR~J0250+5854 (Sect.~\ref{sec:realdata}). The measured per--beam folded
+S/N pattern (Fig.~\ref{fig:beam_layout_real}) reproduces the simulated response
+across the tied--array field, directly validating the random--phase assumption
+for off--beam sources in a survey configuration. Running an otherwise identical
+\textsc{PRESTO} single--pulse search on the original and flatfielded data shows
+the practical impact on a real survey pipeline: within 10--100~pc\,cm$^{-3}$,
+the number of off--DM single--pulse triggers is reduced by a factor of
+$\sim 1.8\times10^2$, while the pulsar remains clearly detected at the correct
+DM (Fig.~\ref{fig:overview_j0250}). Periodic folding confirms that the pulse
+amplitude and morphology are preserved and that the main effect of flatfielding
+is to stabilise the baseline and recover additional usable channels
+(Fig.~\ref{fig:fold_comp}). Together, these results demonstrate that
+cross--beam flatfielding can reduce candidate false positives by nearly two
+orders of magnitude without degrading astrophysical signals.
+
+The method has several practical advantages. It operates entirely in beam space
+on detected Stokes~$I$ filterbank data and requires only simple statistics
+(mean or robust mean) across beams and time--frequency bins. There is no need to
+access visibilities or to modify upstream correlator and beamformer hardware.
+The computational cost is negligible compared to dedispersion and matched
+filtering, and the operation commutes with most existing RFI excision steps, so
+it can be inserted into current pipelines with minimal changes. Cross--beam
+flatfielding is also complementary to post--correlation beamforming and other
+visibility--domain schemes that reduce red noise and RFI at the correlation
+stage; it can be applied regardless of how the tied--array beams were formed, as
+long as multiple simultaneous beams are available.
+
+There are, however, clear limitations and failure modes that need to be
+acknowledged. The approach assumes that the multiplicative structure to be
+removed is common to most beams. Strong, spatially localised RFI that affects
+only a subset of stations or beams will not be removed and can even be
+emphasised if it enters the reference. Similarly, very bright sources that are
+present in multiple neighbouring beams can contaminate the reference unless
+nearby beams are excluded or downweighted. In practice, these issues can be
+mitigated by using robust estimators (e.g.\ trimmed or median averages across
+beams), by excluding a small neighbourhood around each target beam from the
+reference, and by combining flatfielding with standard per--beam RFI masking.
+The method is also less effective for arrays with only a handful of beams or for
+survey modes in which beams sparsely tile the primary beam and do not provide a
+dense sampling of the shared multiplicative structure.
+
+Looking ahead, cross--beam flatfielding is directly applicable to current and
+future low--frequency time--domain surveys that already form tens to hundreds of
+coherent beams per pointing. For LOFAR, it provides an immediate way to improve
+reprocessing of existing surveys such as LOTAAS. For instruments like CHIME,
+MeerKAT, and SKA1--Low, the same principles apply: as long as the tied--array
+layout yields a large population of beams that are incoherent to a given source,
+those beams can be used to stabilise the bandpass and suppress broad--band RFI
+in the beams of interest. Future work should explore more systematic survey
+designs that explicitly reserve null beams or low--coherence regions of the
+compound beam pattern for flatfielding, and should quantify the impact on
+fast--transient detection statistics in more realistic RFI environments and at
+higher time and frequency resolution. It will also be useful to combine
+cross--beam flatfielding with downstream machine--learning classifiers, where a
+cleaner, more Gaussian noise distribution should translate directly into better
+control over false--alarm rates at fixed sensitivity.
+
+In summary, we have shown that the spatial redundancy inherent in modern
+multi--beam tied--array observations can be used as an effective, low--cost
+lever to reduce red noise and RFI in time--domain searches. Cross--beam
+flatfielding exploits the fact that most beams see the same instrument and sky
+at any given time and frequency. By using those beams as a reference, we can
+regularise the dynamic spectra of the beams of interest, preserve astrophysical
+signals, and substantially reduce the number of spurious candidates that have to
+be sifted by more expensive stages in the pipeline.
+
+
+\begin{acknowledgements}
+\end{acknowledgements}
+
+\bibliographystyle{aa}
+\bibliography{references}
+
+\begin{appendix}
+
+\section{Expected array gain as a function of residual phase dispersion}
+\label{app:array_gain}
+
+This appendix details the derivation of the expected tied-array power
+$\mathbb{E}[I_k]$ as a function of the rms residual phase $\sigma_\delta$.
+
+Starting from Eqn.~\ref{eq: beam_power} in Sect.~\ref{sec:beamforming}, the beam
+power in beam $k$ is
+\begin{equation}
+    I_k = |A|^2 \left|\sum_{i=1}^{N_a} \exp(\mathrm{i}\delta_{ik})\right|^2,
+\end{equation}
+where $\delta_{ik} = \psi_i - \phi_{ik}$ is the residual phase at station $i$ in
+beam $k$. Expanding the squared magnitude,
+\begin{align}
+    I_k
+    &= |A|^2 \left( \sum_{i=1}^{N_a} \exp(\mathrm{i}\delta_{ik}) \right)
+              \left( \sum_{m=1}^{N_a} \exp(-\mathrm{i}\delta_{mk}) \right) \nonumber\\
+    &= |A|^2 \sum_{i=1}^{N_a} \sum_{m=1}^{N_a}
+         \exp\left[\mathrm{i}(\delta_{ik}-\delta_{mk})\right].
+\end{align}
+
+It is useful to view the terms in the double sum as entries of a Hermitian
+matrix
+\begin{equation}
+\mathbf{M}_k =
+\begin{bmatrix}
+1 & e^{\mathrm{i}(\delta_{1k}-\delta_{2k})} & \dots & e^{\mathrm{i}(\delta_{1k}-\delta_{N_ak})} \\
+e^{\mathrm{i}(\delta_{2k}-\delta_{1k})} & 1 & \dots & e^{\mathrm{i}(\delta_{2k}-\delta_{N_ak})} \\
+\vdots & \vdots & \ddots & \vdots \\
+e^{\mathrm{i}(\delta_{N_ak}-\delta_{1k})} &
+e^{\mathrm{i}(\delta_{N_ak}-\delta_{2k})} & \dots & 1
+\end{bmatrix},
+\end{equation}
+so that $I_k/|A|^2$ is simply the sum of all elements of $\mathbf{M}_k$. The
+diagonal elements equal unity and the off-diagonal elements encode the phase
+differences between stations. Splitting the sum into diagonal and off-diagonal
+contributions gives
+\begin{equation}
+    I_k = |A|^2 \left[
+        N_a + \sum_{i\neq m} \exp\left[\mathrm{i}(\delta_{ik}-\delta_{mk})\right]
+    \right].
+\end{equation}
+Taking the expectation value over the residual phases,
+\begin{equation}
+\label{eq:Ik_expect_appendix}
+    \mathbb{E}[I_k]
+    = |A|^2 \left[
+        N_a + \sum_{i\neq m}
+        \mathbb{E}\left(\exp\left[\mathrm{i}(\delta_{ik}-\delta_{mk})\right]\right)
+    \right].
+\end{equation}
+
+Assume that the residual phases $\delta_{ik}$ are independent and identically
+distributed draws from a symmetric distribution with zero mean. For any pair
+$(i,m)$,
+\begin{align}
+    \mathbb{E}\left[\exp\left(\mathrm{i}(\delta_{ik}-\delta_{mk})\right)\right]
+    &= \mathbb{E}\left[\exp(\mathrm{i}\delta_{ik})\right]\,
+       \mathbb{E}\left[\exp(-\mathrm{i}\delta_{mk})\right] \nonumber\\
+    &= \left|\mathbb{E}\left[\exp(\mathrm{i}\delta)\right]\right|^2,
+\end{align}
+where $\delta$ is a single residual phase draw. Define the complex phase
+coherence
+\begin{equation}
+    \rho \equiv \left|\mathbb{E}\left[\exp(\mathrm{i}\delta)\right]\right|^2.
+\end{equation}
+There are $N_a(N_a-1)$ off-diagonal pairs $(i,m)$ in
+Eqn.~\ref{eq:Ik_expect_appendix}, so
+\begin{equation}
+    \mathbb{E}[I_k] = |A|^2 \left[ N_a + N_a(N_a-1)\,\rho \right].
+\end{equation}
+
+For a concrete example, let the residual phases be uniformly distributed on
+$[-a,a]$,
+\begin{equation}
+    p(\delta) = \frac{1}{2a},\qquad -a \leq \delta \leq a.
+\end{equation}
+Then
+\begin{align}
+    \mathbb{E}\left[\exp(\mathrm{i}\delta)\right]
+    &= \frac{1}{2a}\int_{-a}^{a} \exp(\mathrm{i}\delta)\,\mathrm{d}\delta \nonumber\\
+    &= \frac{1}{2a}
+       \left[\frac{\exp(\mathrm{i}\delta)}{\mathrm{i}}\right]_{-a}^{a}
+     = \frac{\sin a}{a},
+\end{align}
+and the coherence is
+\begin{equation}
+    \rho = \left(\frac{\sin a}{a}\right)^2.
+\end{equation}
+The variance of a symmetric uniform distribution on $[-a,a]$ is
+\begin{equation}
+    \sigma_\delta^2 = \frac{a^2}{3},
+\end{equation}
+so $a = \sqrt{3}\,\sigma_\delta$. Introduce the shorthand
+\begin{equation}
+    f(\sigma_\delta) \equiv
+    \frac{\sin(\sqrt{3}\,\sigma_\delta)}{\sqrt{3}\,\sigma_\delta},
+\end{equation}
+so that $\rho(\sigma_\delta) = f(\sigma_\delta)^2$. Substituting this into the
+expression for $\mathbb{E}[I_k]$ gives
+\begin{equation}
+    \mathbb{E}[I_k]
+    = |A|^2 \left[
+        N_a + N_a(N_a-1)\,f(\sigma_\delta)^2
+    \right].
+\end{equation}
+Normalising by the fully coherent gain $N_a^2 |A|^2$ leads to the dimensionless
+array gain
+\begin{equation}
+    G(\sigma_\delta)
+    \equiv \frac{\mathbb{E}[I_k]}{N_a^2 |A|^2}
+    = \frac{1}{N_a}
+      + \left(1-\frac{1}{N_a}\right) f(\sigma_\delta)^2,
+\end{equation}
+which is the curve plotted in Fig.~\ref{fig:coh_incoh_transition}. As
+$\sigma_\delta\rightarrow 0$, $f(\sigma_\delta)\rightarrow 1$ and $G\rightarrow 1$,
+corresponding to fully coherent phasing. As $\sigma_\delta$ grows and the
+residual phases decorrelate, $f(\sigma_\delta)\rightarrow 0$ and
+$G\rightarrow 1/N_a$, corresponding to the incoherent limit.
+
+\section{Noise statistics of coherent and incoherent beams}
+\label{app:noise_stats}
+
+In this appendix we derive the noise statistics used in Sect.~\ref{sec:flatfielding}.
+
+\subsection{From complex Gaussian voltages to chi-squared powers}
+
+Consider one station, one polarization, and one time–frequency sample in pure
+noise. The complex baseband voltage is
+\begin{equation}
+    V = X + \mathrm{i}Y,
+\end{equation}
+with $X,Y \sim \mathcal{N}(0,\sigma^2)$ independent. The instantaneous power in
+this polarization is
+\begin{equation}
+    |V|^2 = X^2 + Y^2.
+\end{equation}
+Normalising by $\sigma^2$,
+\begin{equation}
+    \frac{|V|^2}{\sigma^2}
+    = \left(\frac{X}{\sigma}\right)^2 + \left(\frac{Y}{\sigma}\right)^2,
+\end{equation}
+which is the sum of two squared standard normal variates, hence a $\chi^2_2$
+variate. The total Stokes~$I$ power from both polarizations at a single station is
+\begin{equation}
+    I_{\mathrm{stat}} \propto |V_x|^2 + |V_y|^2
+    = X^2 + Y^2 + U^2 + W^2,
+\end{equation}
+where $U,W$ are the real and imaginary parts of the second polarization. After
+normalizing each component by $\sigma$, $I_{\mathrm{stat}}$ is proportional to a
+$\chi^2_4$ variate.
+
+For a coherent tied-array beam, complex voltages from $N_a$ stations are summed
+with weights $w_i$,
+\begin{equation}
+    B_x = \sum_{i=1}^{N_a} w_i V_{x,i}, \qquad
+    B_y = \sum_{i=1}^{N_a} w_i V_{y,i}.
+\end{equation}
+Because $B_x$ and $B_y$ are linear combinations of Gaussian voltages, they are
+again complex Gaussian:
+\begin{equation}
+    B_x = X + \mathrm{i}Y,\quad
+    B_y = U + \mathrm{i}W,
+\end{equation}
+with $X,Y,U,W$ independent zero-mean Gaussians of variance
+\begin{equation}
+    \sigma_B^2 = \sigma^2 \sum_{i=1}^{N_a} |w_i|^2.
+\end{equation}
+The coherent Stokes~$I$ beam is
+\begin{equation}
+    I_{\mathrm{coh}} \propto |B_x|^2 + |B_y|^2
+    = X^2 + Y^2 + U^2 + W^2.
+\end{equation}
+After normalizing by $\sigma_B^2$, this is the sum of four squared standard
+normals, so
+\begin{equation}
+    I_{\mathrm{coh}} \;\text{follows a scaled}\; \chi^2_4 \;\text{distribution.}
+\end{equation}
+The coherent summation changes the scale (through $\sigma_B^2$) but not the
+number of degrees of freedom.
+
+For an incoherent beam, a total power per station is first formed,
+\begin{equation}
+    P_i \propto |V_{x,i}|^2 + |V_{y,i}|^2,
+\end{equation}
+so each $P_i$ is a scaled $\chi^2_4$ variate. The incoherent sum of $N_a$
+stations is
+\begin{equation}
+    I_{\mathrm{incoh}} \propto \sum_{i=1}^{N_a} P_i.
+\end{equation}
+The sum of $N_a$ independent $\chi^2_4$ variates is a $\chi^2$ variate with
+$4N_a$ degrees of freedom, so
+\begin{equation}
+    I_{\mathrm{incoh}} \;\text{follows a scaled}\; \chi^2_{4N_a} \;\text{distribution.}
+\end{equation}
+At the single-sample level, coherent and incoherent beams therefore have
+different noise distributions: $\chi^2_4$ for coherent, $\chi^2_{4N_a}$ for
+incoherent (up to calibration factors).
+
+\subsection{Effect of averaging}
+
+If $X$ follows a $\chi^2_k$ distribution, its mean and variance are
+\begin{equation}
+    \mu_X = k,\qquad
+    \sigma_X^2 = 2k,
+\end{equation}
+and the fractional rms is
+\begin{equation}
+    \frac{\sigma_X}{\mu_X} = \sqrt{\frac{2}{k}}.
+\end{equation}
+If $M$ independent copies of $X$ are summed, the result follows $\chi^2_{kM}$,
+and the average has mean $k$ and variance $2k/M$. The fractional rms of the
+average is therefore
+\begin{equation}
+    \left(\frac{\sigma}{\mu}\right)_{\mathrm{avg}}
+    = \sqrt{\frac{2}{kM}}.
+\end{equation}
+
+For the coherent beam, $k=4$, so after averaging $M$ independent
+time–frequency samples
+\begin{equation}
+    \left(\frac{\sigma}{\mu}\right)_{\mathrm{coh}}
+    = \sqrt{\frac{1}{2M}}.
+\end{equation}
+For the incoherent beam, $k=4N_a$, so
+\begin{equation}
+    \left(\frac{\sigma}{\mu}\right)_{\mathrm{incoh}}
+    = \sqrt{\frac{1}{2N_a M}}.
+\end{equation}
+At fixed averaging scale $M$, an incoherent beam has smaller fractional noise
+fluctuations by a factor $\sqrt{N_a}$ and a distribution that is closer to
+Gaussian than the coherent beam. For realistic $N_a$ and $M$, both are well
+approximated as Gaussian in the central part of the distribution, but the
+coherent beam has more skew and heavier tails.
+
+If a cross-beam reference is then formed by averaging over $M_{\mathrm{beam}}-1$
+beams that are in the incoherent regime, the effective degrees of freedom of the
+reference increase by an additional factor $M_{\mathrm{beam}}-1$. Its fractional
+rms is of order
+\begin{equation}
+    \left(\frac{\sigma_B}{\mu_B}\right)^2
+    \approx \frac{1}{2N_a M (M_{\mathrm{beam}}-1)}.
+\end{equation}
+This is typically much smaller than the fractional rms of a single coherent
+beam, which is of order $1/(2M)$.
+
+\subsection{Flatfielding S/N with a noisy reference}
+
+For an on-beam sample in beam $k_0$ at fixed $(\nu,t)$, write
+\begin{equation}
+    I_{k_0} = \mu_{\mathrm{coh}} + S + n,\qquad
+    \widehat{B}_{k_0} = \mu_B + \varepsilon,
+\end{equation}
+where $\mu_{\mathrm{coh}}$ is the mean noise level in the coherent beam, $S$ is
+the signal contribution, $n$ is zero-mean coherent noise with variance
+$\sigma_{\mathrm{coh}}^2$, and $\varepsilon$ is the zero-mean fluctuation of the
+reference with variance $\sigma_B^2$. The flatfielded sample is
+\begin{equation}
+    \widetilde{I}_{k_0} = \frac{\mu_{\mathrm{coh}} + S + n}{\mu_B + \varepsilon}.
+\end{equation}
+Expanding to first order in $\varepsilon/\mu_B$,
+\begin{equation}
+    \widetilde{I}_{k_0}
+    \approx \frac{\mu_{\mathrm{coh}} + S + n}{\mu_B}
+    \left(1 - \frac{\varepsilon}{\mu_B}\right).
+\end{equation}
+Because the reference excludes beam $k_0$, $n$ and $\varepsilon$ can be treated
+as independent with zero covariance. The mean of $\widetilde{I}_{k_0}$ is
+\begin{equation}
+    \mathbb{E}[\widetilde{I}_{k_0}]
+    \approx \frac{\mu_{\mathrm{coh}} + S}{\mu_B},
+\end{equation}
+so the signal amplitude is rescaled by $1/\mu_B$. The variance is
+\begin{equation}
+    \mathrm{Var}(\widetilde{I}_{k_0})
+    \approx \frac{\sigma_{\mathrm{coh}}^2}{\mu_B^2}
+    + \frac{(\mu_{\mathrm{coh}}+S)^2}{\mu_B^4}\,\sigma_B^2.
+\end{equation}
+
+Using the results above,
+\begin{equation}
+    \left(\frac{\sigma_{\mathrm{coh}}}{\mu_{\mathrm{coh}}}\right)^2
+    \approx \frac{1}{2M},\qquad
+    \left(\frac{\sigma_B}{\mu_B}\right)^2
+    \approx \frac{1}{2N_a M (M_{\mathrm{beam}}-1)}.
+\end{equation}
+The ratio of the two noise contributions is then
+\begin{equation}
+    \frac{(\mu_{\mathrm{coh}}+S)^2 \sigma_B^2 / \mu_B^4}
+         {\sigma_{\mathrm{coh}}^2 / \mu_B^2}
+    \approx \frac{1}{N_a (M_{\mathrm{beam}}-1)}
+    \left(\frac{\mu_{\mathrm{coh}}+S}{\mu_{\mathrm{coh}}}\right)^2.
+\end{equation}
+For realistic values $N_a \gtrsim 6$ and $M_{\mathrm{beam}}\gtrsim 40$ this
+factor is well below unity even when $S$ is comparable to $\mu_{\mathrm{coh}}$.
+The variance budget of the flatfielded beam is therefore dominated by the
+intrinsic coherent-beam noise, not by the uncertainty in the reference.
+
+Equivalently, the additional noise introduced by dividing by the empirical
+flatfield is suppressed by the large effective number of degrees of freedom in
+the reference. The main effect of flatfielding is to remove large-scale
+multiplicative structure, which reduces non-Gaussian wings in the noise
+distribution and improves the effective S/N for transient searches at fixed
+false-alarm rate.
+
+\end{appendix}
+\end{document}

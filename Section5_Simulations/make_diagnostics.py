@@ -26,11 +26,17 @@ from astropy.io import fits
 import lofarantpos.db
 from lofarantpos.geo import localnorth_to_etrs
 
+# A&A Style Settings (matching other paper plots)
 plt.rcParams.update({
-    "font.size": 12,
-    "axes.labelsize": 13,
-    "axes.titlesize": 13,
-    "legend.fontsize": 11,
+    "font.family": "serif",
+    "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
+    "font.size": 14,
+    "axes.labelsize": 16,
+    "axes.titlesize": 16,
+    "xtick.labelsize": 14,
+    "ytick.labelsize": 14,
+    "legend.fontsize": 12,
+    "text.usetex": False  # Use mathtext instead of latex for speed/compatibility
 })
 
 # ------------------------- Helpers -------------------------

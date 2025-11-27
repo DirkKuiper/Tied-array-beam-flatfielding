@@ -7,12 +7,17 @@ Null Beam Flatfielding outperforms Incoherent Beam Flatfielding.
 """
 
 import os
+import sys
 import numpy as np
 import matplotlib.pyplot as plt
 import astropy.units as u
 from astropy.time import Time
 from astropy.coordinates import SkyCoord, EarthLocation
 from scipy.fftpack import fftshift, fftfreq
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
+from weights import compute_weights
+from paths import get_data_path
 
 # --- Constants from flatfield_nulls.py ---
 TSAMP = 5.12e-6
@@ -47,17 +52,6 @@ def build_freqs():
     freq_coarse = 100e6 + 195312.5 * ISUB
     return np.ravel(freq_coarse[:, None] + freqsub[None, :])
 
-def compute_weights_local(pcen, ptab, loc, t_center, freqs, stations):
-    try:
-        from weights import compute_weights
-        return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
-    except ImportError:
-        import sys
-        import sys
-        import os
-        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
-        from weights import compute_weights
-        return compute_weights(pcen, ptab, loc, t_center, freqs, stations)
 
 def dedisperse(px, freqs_hz):
     freqs_mhz = freqs_hz * 1e-6
@@ -67,10 +61,8 @@ def dedisperse(px, freqs_hz):
     shifts = np.rint(delays_sec / sample_dt).astype(int)
     px_dd = np.zeros_like(px)
     for ifreq, shift in enumerate(shifts):
-        if shift > 0:
-            px_dd[:, :-shift, ifreq] = px[:, shift:, ifreq]
-        else:
-            px_dd[:, :, ifreq] = px[:, :, ifreq]
+        # Shift along axis 1 (time axis), not axis 0 (station axis)
+        px_dd[:, :, ifreq] = np.roll(px[:, :, ifreq], -shift, axis=1)
     return px_dd
 
 def beam_response_row(weights, idx):
@@ -79,19 +71,26 @@ def beam_response_row(weights, idx):
     row = np.abs(dot)**2
     return row / (row.max() + 1e-9)
 
-def beam_dynamic(px, weights, beam_idx, freq_slice):
+def beam_dynamic(px, py, weights, beam_idx, freq_slice):
+    """Compute Stokes I dynamic spectrum for a beam."""
     if isinstance(freq_slice, int):
         freq_slice = slice(freq_slice, freq_slice+1)
-    data = px[:, :, freq_slice]
+    data_x = px[:, :, freq_slice]
+    data_y = py[:, :, freq_slice]
     w = np.conj(weights[:, freq_slice, beam_idx])
-    beam = np.sum(data * w[:, None, :], axis=0)
-    return np.abs(beam)**2
+    beam_x = np.sum(data_x * w[:, None, :], axis=0)
+    beam_y = np.sum(data_y * w[:, None, :], axis=0)
+    # Stokes I = |B_x|² + |B_y|²
+    return np.abs(beam_x)**2 + np.abs(beam_y)**2
 
-def incoherent_dynamic(px, freq_slice):
+def incoherent_dynamic(px, py, freq_slice):
+    """Compute Stokes I dynamic spectrum for incoherent sum."""
     if isinstance(freq_slice, int):
         freq_slice = slice(freq_slice, freq_slice+1)
-    data = px[:, :, freq_slice]
-    return np.sum(np.abs(data)**2, axis=0)
+    data_x = px[:, :, freq_slice]
+    data_y = py[:, :, freq_slice]
+    # Stokes I = Σ(|V_x|² + |V_y|²)
+    return np.sum(np.abs(data_x)**2 + np.abs(data_y)**2, axis=0)
 
 def slice_indices(center, half_width, nspec):
     start = max(0, center - half_width)
@@ -127,6 +126,11 @@ def get_snr(timeseries, on_slice, off_slice):
     return (peak_val - off_median) / sigma
 
 def main():
+    # Output path
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    output_dir = os.path.dirname(script_dir)  # Go up one level from Section4_Optimization
+    outfile = os.path.join(output_dir, "flatfield_regime_map.png")
+
     # A&A Style Settings
     plt.rcParams.update({
         "font.family": "serif",
@@ -139,55 +143,64 @@ def main():
         "legend.fontsize": 10,
     })
 
-    if not os.path.exists("px.npy"):
-        if os.path.exists("../px.npy"): os.chdir("..")
-        elif not os.path.exists("px.npy"): raise FileNotFoundError("px.npy not found")
-             
-    print("Loading data...")
-    px = np.load("px.npy")
+    # Load data using consistent path
+    px_file = get_data_path("px.npy")
+    py_file = get_data_path("py.npy")
+    
+    if not os.path.exists(px_file):
+        raise FileNotFoundError(f"{px_file} not found")
+        
+    print(f"Loading data from {px_file}...")
+    px = np.load(px_file)
+    py = np.load(py_file)
     freqs = build_freqs()
-    weights = compute_weights_local(PCEN, PTAB, LOC, T_CENTER, freqs, STATIONS)
+    weights = compute_weights(PCEN, PTAB, LOC, T_CENTER, freqs, STATIONS)
     px_dd = dedisperse(px, freqs)
+    py_dd = dedisperse(py, freqs)
 
     center_idx = np.argmin(RX**2)
     resp_row = beam_response_row(weights, center_idx)
     
+    # Use the same narrow frequency range for peak finding and S/N as flatfield_nulls.py
+    freq_slice = slice(max(0, freqs.size - 32), freqs.size)
+    
     # Get up to 50 neighbors
     neighbors = np.argsort(resp_row)[1:51]
     
-    # Peak finding to define ON/OFF regions
-    bf = np.tensordot(px_dd, np.conj(weights[:, :, center_idx]), axes=([0, 2], [0, 1]))
+    # Peak finding to define ON/OFF regions (match freq_slice to avoid offset windows)
+    bf = np.tensordot(px_dd[:, :, freq_slice], np.conj(weights[:, freq_slice, center_idx]), axes=([0, 2], [0, 1]))
     power = np.abs(bf)**2
     edge_margin = 200
     if power.size > 2 * edge_margin:
         power[:edge_margin] = 0
         power[-edge_margin:] = 0
     on_idx = int(np.argmax(power))
-    off_idx = max(0, on_idx - 1500)
+    # Set off-pulse region to be between pulse and RFI (roughly 7-17 ms region)
+    # Pulse ~5ms, RFI ~18ms. Start 2ms after pulse peak.
+    off_idx = on_idx + 60  
     
     # Define slices for S/N calculation
     # Narrow ON slice for peak finding
     on_slice = slice_indices(on_idx, 10, px_dd.shape[1]) 
-    off_slice = slice_indices(off_idx, 500, px_dd.shape[1])
-    freq_slice = slice(max(0, freqs.size - 32), freqs.size)
+    off_slice = slice_indices(off_idx, 300, px_dd.shape[1])
 
     print("Calculating beams...")
     # Target Beam
-    dyn_target = beam_dynamic(px_dd, weights, center_idx, freq_slice)
+    dyn_target = beam_dynamic(px_dd, py_dd, weights, center_idx, freq_slice)
     
     # Incoherent Beam
-    dyn_incoh = incoherent_dynamic(px_dd, freq_slice)
+    dyn_incoh = incoherent_dynamic(px_dd, py_dd, freq_slice)
     
     # Null Beams (Pre-calculate all 50)
     null_beams_dyn = []
     for i, nb in enumerate(neighbors):
-        null_beams_dyn.append(beam_dynamic(px_dd, weights, nb, freq_slice))
+        null_beams_dyn.append(beam_dynamic(px_dd, py_dd, weights, nb, freq_slice))
         if (i+1) % 10 == 0: print(f"Computed {i+1} null beams")
     
     # --- Grid Search Parameters ---
     n_beams_list = [1, 4, 8, 12, 16, 24, 32, 48]
     time_factors = [1, 2, 4, 8, 16, 32, 64, 128]
-    freq_factor = 4 # Fixed optimal frequency smoothing
+    freq_factor = 1 # Fixed optimal frequency smoothing
     
     results_grid = np.zeros((len(n_beams_list), len(time_factors)))
     
@@ -195,6 +208,12 @@ def main():
     for i, n_beams in enumerate(n_beams_list):
         # Average first n_beams
         dyn_null_avg_raw = np.mean(null_beams_dyn[:n_beams], axis=0)
+        
+        if n_beams == 1:
+            print(f"Using null beam index: {neighbors[0]}")
+        
+        if n_beams == 12:
+            print(f"\nN=12 Debug: Using beams {neighbors[:12]}")
         
         for j, tf in enumerate(time_factors):
             # 1. Smooth References
@@ -214,7 +233,8 @@ def main():
             # 3. Null Flatfield (Division)
             divisor = dyn_null_ref.copy()
             divisor[divisor < 1e-9] = 1e-9
-            flat_null = dyn_target_smooth - divisor
+            flat_null = dyn_target_smooth / divisor  # DIVISION!
+            # NOTE: Not normalizing baseline - testing without it
             ts_null = np.mean(flat_null, axis=1)
             snr_null = get_snr(ts_null, on_slice, off_slice)
             
@@ -229,7 +249,7 @@ def main():
             ratio = snr_null / (snr_incoh + 1e-9)
             results_grid[i, j] = ratio
             
-            # print(f"N={n_beams}, T={tf} -> Ratio={ratio:.2f}")
+            print(f"N={n_beams}, T={tf}: SNR_null={snr_null:.2f}, SNR_incoh={snr_incoh:.2f}, Ratio={ratio:.2f}")
 
     # --- Plotting ---
     plt.figure(figsize=(10, 8))
@@ -238,7 +258,7 @@ def main():
     # Flip Y axis so small N is at bottom? No, usually origin='lower' puts index 0 at bottom.
     # We want N=1 at bottom, N=48 at top.
     
-    plt.imshow(results_grid, origin='lower', cmap='RdBu_r', vmin=0.5, vmax=1.5, aspect='auto')
+    plt.imshow(results_grid, origin='lower', cmap='RdBu_r', vmin=0.6, vmax=1.2, aspect='auto')
     cbar = plt.colorbar()
     cbar.set_label("S/N Ratio (Null / Incoherent)")
     
@@ -248,7 +268,6 @@ def main():
     
     plt.xlabel("Time Smoothing Factor")
     plt.ylabel("Number of Averaged Beams")
-    plt.title("Flatfielding Performance Regime Map\n(Red = Null Wins, Blue = Incoherent Wins)")
     
     # Annotate values
     for i in range(len(n_beams_list)):
@@ -258,8 +277,8 @@ def main():
             plt.text(j, i, f"{val:.1f}", ha='center', va='center', color=color, fontsize=8)
             
     plt.tight_layout()
-    plt.savefig("flatfield_regime_map.png", dpi=300)
-    print("Saved flatfield_regime_map.png")
+    plt.savefig(outfile, dpi=300)
+    print(f"Saved {outfile}")
 
 if __name__ == "__main__":
     main()

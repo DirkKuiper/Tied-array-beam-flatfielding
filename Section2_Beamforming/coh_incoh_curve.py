@@ -19,7 +19,7 @@ if __name__ == "__main__":
     # Coherent sum of weights
     coherent_sum = np.abs(np.sum(np.exp(-1j * np.pi * phase_rnd), axis=0))
 
-    # Analytical curve (Eqn. 14) with a = (pi/2) * phase_std
+    # Analytical curve (Eqn. 12) with a = (pi/2) * phase_std
     a = 0.5 * np.pi * phase_std
     sinc = np.sinc(a / np.pi)                     # sin(a)/a
     I_k = nant + nant * (nant - 1) * (sinc**2)

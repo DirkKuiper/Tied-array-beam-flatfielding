@@ -15,6 +15,7 @@ import sys
 import os
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
 from weights import compute_weights
+from paths import get_data_path
 
 #  helpers 
 
@@ -22,13 +23,19 @@ def channelize_block(froot, beamid, nspec, nsub, nchan, nspec_offset=0):
     nsamp_offset = nspec_offset * nchan * nsub * 4  # bytes
     nsamp = nspec * nchan * nsub
 
-    cxr = np.fromfile(f"{froot}_B{beamid:03d}_S0_P000_bf.raw", dtype="float32",
+    # Construct full paths for raw files using get_data_path
+    f_b_s0 = get_data_path(f"{froot}_B{beamid:03d}_S0_P000_bf.raw")
+    f_b_s1 = get_data_path(f"{froot}_B{beamid:03d}_S1_P000_bf.raw")
+    f_b_s2 = get_data_path(f"{froot}_B{beamid:03d}_S2_P000_bf.raw")
+    f_b_s3 = get_data_path(f"{froot}_B{beamid:03d}_S3_P000_bf.raw")
+
+    cxr = np.fromfile(f_b_s0, dtype="float32",
                       offset=nsamp_offset, count=nsamp).reshape(-1, nsub)
-    cxi = np.fromfile(f"{froot}_B{beamid:03d}_S1_P000_bf.raw", dtype="float32",
+    cxi = np.fromfile(f_b_s1, dtype="float32",
                       offset=nsamp_offset, count=nsamp).reshape(-1, nsub)
-    cyr = np.fromfile(f"{froot}_B{beamid:03d}_S2_P000_bf.raw", dtype="float32",
+    cyr = np.fromfile(f_b_s2, dtype="float32",
                       offset=nsamp_offset, count=nsamp).reshape(-1, nsub)
-    cyi = np.fromfile(f"{froot}_B{beamid:03d}_S3_P000_bf.raw", dtype="float32",
+    cyi = np.fromfile(f_b_s3, dtype="float32",
                       offset=nsamp_offset, count=nsamp).reshape(-1, nsub)
 
     cx = cxr + 1j * cxi
@@ -149,16 +156,19 @@ if __name__ == "__main__":
 
     # Load or build per station spectra 
     print("Reading station channelized spectra...")
-    if not os.path.exists("px.npy"):
+    px_file = get_data_path("px.npy")
+    py_file = get_data_path("py.npy")
+    
+    if not os.path.exists(px_file):
         px = np.zeros((nant, nspec, nsub * nchan), dtype="complex64")
         py = np.zeros((nant, nspec, nsub * nchan), dtype="complex64")
         for iant in range(nant):
             px[iant], py[iant] = channelize_block("L2054541_SAP000", iant, nspec, nsub, nchan, nspec_offset)
-        np.save("px", px)
-        np.save("py", py)
+        np.save(px_file, px)
+        np.save(py_file, py)
     else:
-        px = np.load("px.npy")   # nant nspec nfreq
-        py = np.load("py.npy")
+        px = np.load(px_file)   # nant nspec nfreq
+        py = np.load(py_file)
 
     nspec, nfreq = px.shape[1], px.shape[2]
 
