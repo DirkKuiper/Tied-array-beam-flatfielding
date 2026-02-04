@@ -50,20 +50,20 @@
 \section{Introduction}
 Radio time-domain astronomy has entered a regime where wide fields of view (order $10$--$10^2$~deg$^2$), high time resolution (order $10^{-3}$~s), and large bandwidths (order $10$--$10^2$~MHz) are routinely combined. Facilities such as LOFAR \citep{haa2013}, CHIME \citep{chi2018}, and MeerKAT \citep{mkt2016} already discover large samples of pulsars and fast radio bursts (FRBs), while the SKA \citep{ska2009} will push this further in both sensitivity and survey speed. At low frequencies, this capability is often realised with dense or multi–element arrays and real-time beamforming, producing tens to hundreds of simultaneous tied-array beams per pointing for pulsar and single-pulse searches \citep[e.g.][]{ngc2017, cal2017, san2019, raj2022}. These beamformed modes deliver unparalleled instantaneous sky coverage, but they also expose a simple fact: imperfections that arise upstream of the beamformer and broad band radio-frequency interference (RFI) tend to imprint simultaneously on all beams at a given time and frequency, and must be controlled if we want to exploit the raw sensitivity.
 
-The main limiting factor is no longer thermal noise alone but the combination of a bright, structured low-frequency sky and an increasingly crowded radio spectrum. Modern observatories operate in environments where RFI from communication networks, aircraft, satellites, and digital electronics is both ubiquitous and dynamic \citep[e.g.][]{off2013, off2015, sat2023, zha2025}. For classical dish arrays, part of this environment is physically shadowed by the telescope structure and the horizon mask of the reflector. In contrast, instruments like LOFAR and SKA1-Low are built from large numbers of small, fixed antennas in sparse stations, with no mechanical horizon shielding \citep{haa2013, low2021}. Every station effectively “watches” most of the visible sky at once, and strong near-horizon transmitters or satellites can illuminate the array through sidelobes and grating lobes in directions that are difficult to model or avoid.
+The main limiting factor is no longer thermal noise alone but the combination of a bright, structured low-frequency sky and an increasingly crowded radio spectrum. Modern observatories operate in environments where RFI from communication networks, aircraft, satellites, and digital electronics is both ubiquitous and dynamic \citep[e.g.][]{off2013, off2015, sat2023, zha2025}. For classical dish arrays, part of this environment is physically shadowed by the telescope structure and the horizon mask of the reflector. In contrast, instruments like LOFAR and SKA-Low are built from large numbers of small, fixed antennas in sparse stations, with no mechanical horizon shielding \citep{haa2013, low2021}. Every station effectively “sees” most of the visible sky at once, and strong near-horizon transmitters or satellites can illuminate the array through sidelobes and grating lobes in directions that are difficult to model or avoid.
 
-In current pulsar and fast-transient pipelines, RFI is usually handled by masking contaminated parts of the dynamic spectrum in each station or beam stream. Standard tools such as \textsc{rfifind} in \textsc{PRESTO} \cite{ransom2002}, zero-DM and median filters \cite{eat2009}, and more recent IQRM-type algorithms \cite{mor2022} all operate in the time–frequency plane on individual streams, excising time samples or whole channels whose statistics deviate from the local baseline. Machine-learning methods are now consistently used at the candidate stage to down-select single-pulse and periodicity detections, operating on diagnostic plots or engineered features, but again work on a per beam basis \citep[e.g.][]{mor2014,mic2018,aga2020}. These methods are successful at suppressing obvious RFI, but the price is lost bandwidth and exposure time: heavily contaminated channels, persistent birdies (narrowband, fixed-frequency interference), or even whole sub-bands are commonly flagged out of the analysis. At low frequencies, where broad-band and slowly varying contaminants are common, this can significantly reduce the useful band and inflate the variance of the remaining samples, while still leaving large numbers of spurious single-pulse and periodicity candidates that consume storage, computing resources, and human or machine classification effort. A small number of approaches do try to use spatial redundancy earlier, for example by subtracting an incoherent beam as a common-mode reference to suppress broad-band fluctuations in tied-array data \citep[e.g.][]{roy2018,price2024}. Yet beyond such cases and coincidence filters at the candidate stage, the signal processing and RFI excision steps leading up to the search almost exclusively treat each tied-array beam independently. Consequently, they fail to exploit the fact that many beams probe nearly the same sky and the same instrument at the same time.
+In current pulsar and fast-transient pipelines, RFI is usually handled by masking contaminated parts of the dynamic spectrum in each station or beam stream. Standard tools such as \textsc{rfifind} in \textsc{PRESTO} \citep{ransom2002}, zero-DM and median filters \citep{eat2009}, and more recent IQRM-type algorithms \citep{mor2022} all operate in the time–frequency plane on individual streams, excising time samples or whole channels whose statistics deviate from the local baseline. Machine-learning methods are now consistently used at the candidate stage to down-select single-pulse and periodicity detections, operating on diagnostic plots or engineered features, but again work on a per-beam basis \citep[e.g.][]{mor2014,mic2018,aga2020}. These methods are successful at suppressing obvious RFI, but the price is lost bandwidth and exposure time: heavily contaminated channels, persistent birdies(narrowband, fixed‑frequency interference), or even whole sub-bands are commonly flagged out of the analysis. At low frequencies, where broad-band and slowly varying contaminants are common, this can significantly reduce the useful band and inflate the variance of the remaining samples, while still leaving large numbers of spurious single-pulse and periodicity candidates that consume storage, computing resources, and human or machine classification effort. A small number of approaches do try to use spatial redundancy earlier, for example by subtracting an incoherent beam as a common-mode reference to suppress broad-band fluctuations in tied-array data \citep[e.g.][]{roy2018,price2024}. Yet beyond such cases and coincidence filters at the candidate stage, the signal processing and RFI excision steps leading up to the search almost exclusively treat each tied-array beam independently. Consequently, they fail to exploit the fact that many beams probe nearly the same sky and the same instrument at the same time.
 
 
 This redundancy follows directly from how coherent tied-array beams are formed \citep[see, e.g.][]{tho2017}. In a coherent tied-array beam, complex voltages from $N_a$ stations are phased and summed towards a chosen direction on the sky. On boresight, the phase-aligned sum yields an array gain that scales as $N_a^2$. As the source moves away from that direction, residual phase errors accumulate and the coherent sum gradually decorrelates, transitioning towards the incoherent limit where the net power scales as $N_a$ instead. For an off-beam point source, the phases at different stations are effectively random, and the expected power contribution in any given beam is just the incoherent sum of station powers, modulated only by the smooth primary-beam envelopes and bandpass shapes of the stations. In other words, apart from the beam(s) that happen to be near the source, all other beams see nearly the same average contribution from that source, folded together with the same instrumental bandpass, sky temperature variations, and broad-band RFI.
 
-Seen from this perspective, a multi-beam observation is not simply a collection of independent dynamic spectra. At each frequency–time sample, the power across beams shares a strong, slowly varying multiplicative component: the common bandpass, gain, and sky temperature structure plus any broad-band, near-field RFI that illuminates the whole station. Genuine astronomical variability from a compact source, by contrast, is confined to a small footprint in beam space set by the tied-array point-spread function. The same is true for many narrow astrophysical signals in dispersion measure (DM) space: an FRB or pulsar pulse is present in one or a few beams at a given DM, while large-scale instrumental drifts appear everywhere.
+Seen from this perspective, a multi-beam observation is not simply a collection of independent dynamic spectra. At each frequency–time sample, the power across beams shares a strong, slowly varying multiplicative component: the common bandpass, gain, and sky temperature structure plus any broad-band, near-field RFI that illuminates the whole station. Genuine astronomical variability from a compact source, by contrast, is confined to a small footprint in beam space in the far-field set by the tied-array point-spread function. The same is true for many narrow astrophysical signals in dispersion measure (DM) space: an FRB or pulsar pulse is present in one or a few beams at a given DM, while large-scale instrumental drifts appear everywhere.
 
 This observation motivates an analogue of optical flatfielding in beam space: \emph{beam flatfielding}. Instead of treating each tied-array beam in isolation, we use the ensemble of beams to estimate the common multiplicative structure in the data. For each beam and for each time–frequency sample, a mean over the other beams provides a reference that tracks station bandpasses, slow gain drifts, and broad-band RFI that is seen by most beams. Dividing the target beam by this reference removes most of the shared structure while leaving the relative differences between beams intact. For an on-beam astrophysical signal, this operation rescales the pulse amplitude but, provided the reference varies only on timescales longer than the pulse width, does not appreciably distort its morphology; for components that are common across beams, it suppresses both their mean level and their variance.
 
 In this paper we formalize this picture and quantify its consequences for pulsar and single-pulse searches with tied-array beams. First, we derive the expected beam response as a function of residual phase dispersion and show explicitly how the coherent array gain transitions to the incoherent limit for off-beam sources, including the dependence on the rms phase error. This provides a statistical basis for treating off-axis sources and broad-band RFI as approximately uniform contributors across beams. We then define a practical beam flatfielding operator that uses the other beams in a pointing to construct a reference dynamic spectrum for each beam, and we analyze its effect on the per-sample signal-to-noise ratio and on the noise statistics after normalization. We validate these predictions and optimize the flatfielding strategy—specifically the use of dedicated null-beam references—using raw LOFAR HBA voltages of PSR B0329+54, for which we form coherent, incoherent, and null-steering beams offline. To test the underlying assumptions on a survey-wide scale, we simulate a LOFAR-style station with the actual LOTAAS beam geometry as defined by \citet{san2019} and evaluate how the weighted coherence and normalized power behave across the field of view. These simulations confirm that tied-array beams near the boresight remain fully coherent while outer beams quickly converge to the incoherent regime, and that off-beam sources contribute nearly uniform power once the primary-beam envelope is accounted for. Finally, we apply the flatfielding procedure to real LOFAR data from the LOFAR Tied-Array All-Sky Survey, using PSR~J0250+5854 as a case study. In this observation, beam flatfielding reduces the number of single-pulse false positives by almost two orders of magnitude, while preserving the folded pulsar profile and improving the statistical stability of the baseline.
 
-The approach developed here is computationally cheap, requires no additional hardware, and is directly applicable to current and future multi-beam surveys with LOFAR, CHIME SKA1-Low, and other aperture-array telescopes. By exploiting the spatial redundancy inherent in tied-array observations, beam flatfielding complements existing RFI mitigation and calibration schemes, and offers a simple path to more robust transient searches in increasingly crowded radio environments.
+The approach developed here is computationally cheap, requires no additional hardware, and is directly applicable to current and future multi-beam surveys with LOFAR, CHIME SKA-Low, and other aperture-array telescopes. By exploiting the spatial redundancy inherent in tied-array observations, beam flatfielding complements existing RFI mitigation and calibration schemes, and offers a simple path to more robust transient searches in increasingly crowded radio environments.
 
 In the following, Sect.~\ref{sec:beamforming} reviews tied-array beamforming and the transition from coherent to incoherent response. Sect.~\ref{sec:flatfielding} introduces the flatfielding operator and derives its statistical properties. Sect.~\ref{sec:stations} and Sect.~\ref{sec:simulations} test the assumptions with station-level data and simulations, and Sect.~\ref{sec:realdata} presents a LOTAAS case study demonstrating the impact on real observations. We conclude with implications for future low-frequency arrays and transient pipelines.  
 
@@ -107,7 +107,7 @@ is the residual phase between the true source direction and the beam pointing. T
         = |A|^2 \left|\sum_{i=1}^{N_a} \exp(\mathrm{i}\delta_{ik})\right|^2.
 \end{equation}
 
-To understand how the array response changes as a source moves off the beam centre, we are interested in the expected value $\mathbb{E}[I_k]$ as a function of the residual phase dispersion. Splitting Eqn.~\ref{eq: beam_power} into diagonal and off diagonal terms and averaging over random residual phases gives
+To understand how the array response changes as a source moves away from the the beam centre, we are interested in the expected value $\mathbb{E}[I_k]$ as a function of the residual phase dispersion. Splitting Eqn.~\ref{eq: beam_power} into diagonal and off-diagonal terms and averaging over random residual phases gives
 \begin{equation}
     \mathbb{E}[I_k]
     = |A|^2 \Big[ N_a + N_a(N_a-1)\,\rho(\sigma_\delta) \Big],
@@ -148,7 +148,7 @@ The key point for this work is that once the residual phase dispersion is large 
 \begin{equation}
     \mathbb{E}\{I_k\} \rightarrow N_a\,|A|^2,
 \end{equation}
-independent of the precise beam pointing. Apart from the smooth primary beam envelope encoded in the station amplitudes $A_i$, an off beam source then contributes approximately the same average detected power to every simultaneously formed beam. The same is true for broad band near field RFI that illuminates all stations. Consequently, the per beam dynamic spectra share a common large scale multiplicative structure set by the station bandpasses, sky temperature, and any broad band RFI. This motivates the beam flatfielding developed in Sect.~\ref{sec:flatfielding}, where an average over the other beams at each $(\nu,t)$ is used as a reference estimate of this common structure. The detailed derivation of Eqn.~\ref{eq:Ik_expect_general} is given in Appendix~\ref{app:array_gain}.
+independent of the precise beam pointing. Apart from the smooth primary beam envelope encoded in the station amplitudes $A_i$, an off beam source then contributes approximately the same average detected power to every simultaneously formed beam. The same is true for broad band near field RFI that illuminates all stations. Consequently, the per-beam dynamic spectra share a common large scale multiplicative structure set by the station bandpasses, sky temperature, and any broad band RFI. This motivates the beam flatfielding developed in Sect.~\ref{sec:flatfielding}, where an average over the other beams at each $(\nu,t)$ is used as a reference estimate of this common structure. The detailed derivation of Eqn.~\ref{eq:Ik_expect_general} is given in Appendix~\ref{app:array_gain}.
 
 \section{Flatfielding}
 \label{sec:flatfielding}
@@ -368,8 +368,7 @@ survey-design choice: in addition to the main science tiling, one or more
 beams per pointing can be deliberately placed near predicted minima of the
 compound station pattern to act as dedicated null-beam streams for flatfielding.
 In real-time processing these null locations would typically be precomputed
-from the beam model or beamforming weights for each pointing (or via a simple
-lookup table versus altitude/azimuth), rather than inferred from the data, and
+from the beam model or beamforming weights for each pointing, rather than inferred from the data, and
 the null list can be updated as the pointing changes.
 
 \begin{figure}[t]
@@ -495,7 +494,7 @@ self-subtraction.
 
 \begin{figure*}[t]
     \centering
-    \includegraphics[width=0.9\textwidth]{Figures/verification/flatfield_regime_map.png}
+        \includegraphics[width=0.8\textwidth]{Figures/verification/flatfield_regime_map.png}
     \caption{Null vs.\ incoherent flatfielding regimes. The colour scale shows
     the ratio of pulsar S/N obtained with null-beam flatfielding to that
     obtained with incoherent subtraction, as a function of null-beam smoothing
@@ -521,7 +520,7 @@ one incoherent beam. The TAB FWHM varies from 0\fdg41 to 0\fdg32 across the
 LOTAAS band, while each SAP has an FWHM of 6\fdg1–4\fdg7. This is typical of
 modern low-frequency pulsar and fast-transient surveys with aperture arrays:
 a dense tiling of coherent TABs across the station primary beam, augmented by
-an incoherent beam for monitoring total power.
+an incoherent beam for monitoring total power to do a more shallow, larger FoV survey of bright transients at the same time?.
 
 In the simulations a single SAP is reproduced with its 61 survey TABs and
 13 pulsar TABs, for a total of 74 tied-array beams. At a single representative
@@ -592,7 +591,7 @@ $(\ell_0,m_0)$.This figure demonstrates that the coherent array gain is confined
   \caption{Boresight-centred diagnostics for one LOTAAS-like SAP:
   left, weighted coherence $R_w(\ell,m)$; middle, normalized power
   $P_{\rm norm}(\ell,m)$; right, primary-beam envelope
-  $\sum_i A_i(\ell,m)$ (normalized). The white cross marks the boresight.}
+  $\sum_i A_i(\ell,m)$ (normalized). The white circle marks the boresight.}
   \label{fig:coh_maps}
 \end{figure*}
 
@@ -776,20 +775,6 @@ beam, modulated only by the slowly varying station primary beams and bandpasses.
 This motivates beam flatfielding, in which the dynamic spectrum of each beam is
 divided by a reference constructed from the other beams.
 
-This approach sits alongside several existing strategies in the literature for
-mitigating broad-band, correlated RFI and bandpass structure in beamformed
-data. Standard pipelines rely on per-beam time–frequency excision and filtering
-(\textsc{rfifind}, zero-DM subtraction, IQRM-type methods; \citealt{ransom2002,eat2009,mor2022})
-and candidate-stage classification \citep[e.g.][]{mor2014,mic2018,aga2020}. These
-are effective at suppressing obvious outliers but necessarily discard bandwidth
-or time and do not explicitly exploit the common-mode structure shared across
-beams. A more direct use of spatial redundancy is incoherent-beam subtraction,
-which uses an incoherent sum as a common-mode reference \citep[e.g.][]{roy2018,price2024}.
-Beam flatfielding is closest to this latter class but targets multiplicative
-structure by division rather than additive subtraction, and can use beam-averaged
-or null-beam references to reduce self-subtraction while preserving on-beam
-signal.
-
 Using a simple statistical model for coherent and incoherent beams
 (Sect.~\ref{sec:flatfielding} and Appendix~\ref{app:noise_stats}), we derived
 the expected impact of such a normalization on the noise properties and the
@@ -846,12 +831,6 @@ is to stabilise the baseline and recover additional usable channels
 (Fig.~\ref{fig:fold_comp}). Spectral analysis (Sect.~\ref{subsec:rednoise}) confirms that this stability extends to minute-long timescales, effectively suppressing low-frequency red noise. Together, these results demonstrate that
 beam flatfielding can reduce candidate false positives by nearly two
 orders of magnitude without degrading astrophysical signals.
-This emphasis on removing slow, common-mode structure means the method is
-especially beneficial for transients with durations comparable to the baseline
-drifts (order seconds and longer), where red noise otherwise dominates the false
-alarm budget. For millisecond transients the bandpass is effectively constant
-over a pulse, so the main gain is improved noise stationarity and false-alarm
-control rather than a dramatic increase in peak S/N.
 
 The method has several practical advantages. It operates entirely in beam space
 on detected Stokes~$I$ filterbank data and requires only simple statistics
@@ -883,7 +862,7 @@ Looking ahead, beam flatfielding is directly applicable to current and
 future low--frequency time--domain surveys that already form tens to hundreds of
 coherent beams per pointing. For LOFAR, it provides an immediate way to improve
 reprocessing of existing surveys such as LOTAAS. For instruments like CHIME,
-MeerKAT, and SKA1--Low, the same principles apply: as long as the tied--array
+MeerKAT, and SKA--Low, the same principles apply: as long as the tied--array
 layout yields a large population of beams that are incoherent to a given source,
 those beams can be used to stabilise the bandpass and suppress broad--band RFI
 in the beams of interest. Future work should explore more systematic survey
