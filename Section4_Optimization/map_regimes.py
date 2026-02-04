@@ -135,12 +135,12 @@ def main():
     plt.rcParams.update({
         "font.family": "serif",
         "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
-        "font.size": 12,
-        "axes.labelsize": 12,
-        "axes.titlesize": 12,
-        "xtick.labelsize": 10,
-        "ytick.labelsize": 10,
-        "legend.fontsize": 10,
+        "font.size": 14,
+        "axes.labelsize": 14,
+        "axes.titlesize": 14,
+        "xtick.labelsize": 12,
+        "ytick.labelsize": 12,
+        "legend.fontsize": 12,
     })
 
     # Load data using consistent path
@@ -252,7 +252,7 @@ def main():
             print(f"N={n_beams}, T={tf}: SNR_null={snr_null:.2f}, SNR_incoh={snr_incoh:.2f}, Ratio={ratio:.2f}")
 
     # --- Plotting ---
-    plt.figure(figsize=(10, 8))
+    plt.figure(figsize=(7.5, 5.5))
     
     # Create heatmap
     # Flip Y axis so small N is at bottom? No, usually origin='lower' puts index 0 at bottom.
@@ -260,7 +260,7 @@ def main():
     
     plt.imshow(results_grid, origin='lower', cmap='RdBu_r', vmin=0.6, vmax=1.2, aspect='auto')
     cbar = plt.colorbar()
-    cbar.set_label("S/N Ratio (Null / Incoherent)")
+    cbar.set_label("S/N Ratio (Null / Incoherent)", fontsize=12)
     
     # Axis labels
     plt.xticks(np.arange(len(time_factors)), time_factors)
@@ -274,7 +274,7 @@ def main():
         for j in range(len(time_factors)):
             val = results_grid[i, j]
             color = 'white' if abs(val - 1.0) > 0.2 else 'black'
-            plt.text(j, i, f"{val:.1f}", ha='center', va='center', color=color, fontsize=8)
+            plt.text(j, i, f"{val:.1f}", ha='center', va='center', color=color, fontsize=10)
             
     plt.tight_layout()
     plt.savefig(outfile, dpi=300)

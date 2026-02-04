@@ -228,7 +228,7 @@ def main():
     # Add Gaussian fit for incoherent
     mu_incoh, std_incoh = np.mean(norm_incoh), np.std(norm_incoh)
     gaussian = norm.pdf(x_theory, mu_incoh, std_incoh)
-    ax.plot(x_theory, gaussian, 'k:', lw=1.5, alpha=0.7,
+    ax.plot(x_theory, gaussian, 'k-.', lw=1.5, alpha=0.7,
             label='Gaussian fit (incoherent)', zorder=6)
     
     ax.set_xlabel("Normalized Intensity ($I / \\langle I \\rangle$)", fontsize=13)

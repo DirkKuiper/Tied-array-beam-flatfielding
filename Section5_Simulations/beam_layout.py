@@ -262,6 +262,28 @@ def main():
     plt.close(fig2)
     print(f"Saved {outfile2}")
 
+    # Plot: Correlation check (Rw vs Pnorm)
+    fig3, ax3 = plt.subplots(figsize=(6, 5), dpi=300)
+    
+    # Rw vs Pnorm (should be y = x^2 exactly)
+    ax3.scatter(Rw_all, Pnorm_all, c='k', alpha=0.5, label='Simulated Beams')
+    
+    # Analytic curve y = x^2
+    x = np.linspace(0, 1, 100)
+    ax3.plot(x, x**2, 'r--', label=r'$P = R_w^2$')
+    
+    ax3.set_xlabel(r"Weighted Coherence $R_w$")
+    ax3.set_ylabel(r"Normalized Power $P_{\rm norm}$")
+    ax3.legend()
+    ax3.grid(True, alpha=0.3)
+    ax3.set_title("Coherence vs Power Correlation")
+
+    fig3.tight_layout()
+    outfile3 = os.path.join(outdir, "coherence_power_correlation.png")
+    fig3.savefig(outfile3, bbox_inches="tight")
+    plt.close(fig3)
+    print(f"Saved {outfile3}")
+
 
 if __name__ == "__main__":
     main()

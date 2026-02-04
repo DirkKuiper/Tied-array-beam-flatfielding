@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 
 if __name__ == "__main__":
     # Number of antennas
-    nant = 12
+    nant = 20
 
     # Number of simulations
     nsim = 10000
@@ -25,6 +25,11 @@ if __name__ == "__main__":
     I_k = nant + nant * (nant - 1) * (sinc**2)
     analytical = I_k / (nant**2)
 
+    # Gaussian case: rho = exp(-sigma^2)
+    rho_gauss = np.exp(-phase_std**2)
+    I_k_gauss = nant + nant * (nant - 1) * rho_gauss
+    analytical_gauss = I_k_gauss / (nant**2)
+
     # Plot
     # A&A Style Settings
     plt.rcParams.update({
@@ -41,9 +46,11 @@ if __name__ == "__main__":
 
     fig, ax = plt.subplots(figsize=(8, 5))
     
-    # Main curve (Analytical) - Dashed blue line
-    # The user's image shows the analytical curve as the main feature
-    ax.plot(phase_std, analytical, "--", lw=2, color="tab:blue")
+    # Main curve (Analytical - Uniform) - Dashed blue line
+    ax.plot(phase_std, analytical, "--", lw=2, color="tab:blue", label="Uniform phases")
+    
+    # Gaussian curve - Solid orange line
+    ax.plot(phase_std, analytical_gauss, "-", lw=2, color="tab:orange", label="Gaussian phases")
     
     # Coherent limit (y=1)
     ax.axhline(1.0, color="gray", ls=":", lw=1)
@@ -57,6 +64,8 @@ if __name__ == "__main__":
     # Labels
     ax.set_xlabel(r"$\sigma_{\delta}$ (phase RMS in radians)", fontsize=18)
     ax.set_ylabel("Normalized gain", fontsize=18)
+    
+    ax.legend()
     
     # Ticks
     ax.tick_params(direction='out', length=6, width=1)

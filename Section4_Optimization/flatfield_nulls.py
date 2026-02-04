@@ -421,6 +421,76 @@ def main():
 
     print("Saved flatfield_null_response.png and flatfield_dynamic_panels.png")
 
+    # --- NEW: Compare Subtraction vs Division ---
+    # Plot Null-Subtraction vs Null-Division side-by-side
+    fig_comp, axs_comp = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
+    
+    # 1. Division
+    ts_div, snr_div, _ = timeseries_with_snr(dyn_nullflat_div, on_slice, off_slice)
+    vmin_div, vmax_div = np.percentile(dyn_nullflat_div, (1, 99))
+    
+    im_div = axs_comp[0].imshow(dyn_nullflat_div.T, aspect='auto', origin='lower', cmap='inferno',
+                                vmin=vmin_div, vmax=vmax_div, extent=extent)
+    axs_comp[0].set_ylabel("Frequency (MHz)")
+    axs_comp[0].set_title(f"Division Flatfielding (S/N={snr_div:.1f}) | $I_{{on}} / I_{{off}}$")
+    fig_comp.colorbar(im_div, ax=axs_comp[0], label="Ratio")
+    
+    # 2. Subtraction
+    ts_sub, snr_sub, _ = timeseries_with_snr(dyn_nullflat_sub, on_slice, off_slice)
+    vmin_sub, vmax_sub = np.percentile(dyn_nullflat_sub, (1, 99))
+    
+    im_sub = axs_comp[1].imshow(dyn_nullflat_sub.T, aspect='auto', origin='lower', cmap='inferno',
+                                vmin=vmin_sub, vmax=vmax_sub, extent=extent)
+    axs_comp[1].set_ylabel("Frequency (MHz)")
+    axs_comp[1].set_xlabel("Time (ms)")
+    axs_comp[1].set_title(f"Subtraction Flatfielding (S/N={snr_sub:.1f}) | $I_{{on}} - I_{{off}}$")
+    fig_comp.colorbar(im_sub, ax=axs_comp[1], label="Counts")
+    
+    plt.tight_layout()
+    plt.savefig("null_sub_vs_div.png", dpi=300)
+    print("Saved null_sub_vs_div.png")
+
+    # --- NEW: Variance/Std Proof ---
+    # Plot Standard Deviation vs Frequency for the Off-pulse region
+    # This proves Division = Homoscedastic (Flat noise), Subtraction = Heteroscedastic (Bandpass noise)
+    
+    # Extract off-pulse data (Time, Freq)
+    # Using off_slice which is a list of indices
+    off_data_div = dyn_nullflat_div[off_slice, :]
+    off_data_sub = dyn_nullflat_sub[off_slice, :]
+    off_data_orig = dyn_orig_smooth[off_slice, :]
+    
+    # Compute STD along time axis
+    std_div = np.std(off_data_div, axis=0)
+    std_sub = np.std(off_data_sub, axis=0)
+    std_orig = np.std(off_data_orig, axis=0)
+    
+    # Plot
+    fig_var, ax_var = plt.subplots(figsize=(8, 5))
+    
+    # Slice frequencies to match the data (which used freq_slice)
+    freqs_plot = freqs[freq_slice]
+    
+    # Normalize curves to mean 1 for shape comparison? 
+    # Or just plot raw to show Division is flat.
+    # Division STD should be around 1/sqrt(N) * Isys... actually it's dimensionless ratio std.
+    # Subtraction STD will be in counts.
+    # Let's plot normalized by mean STD to compare SHAPES.
+    
+    ax_var.plot(freqs_plot/1e6, std_div / np.mean(std_div), label='Division (Flatfielded)', color='tab:blue', lw=2)
+    ax_var.plot(freqs_plot/1e6, std_sub / np.mean(std_sub), label='Subtraction', color='tab:orange', ls='--')
+    ax_var.plot(freqs_plot/1e6, std_orig / np.mean(std_orig), label='Original Bandpass Shape', color='k', alpha=0.3, lw=4, zorder=0)
+    
+    ax_var.set_xlabel("Frequency (MHz)")
+    ax_var.set_ylabel("Normalized Noise RMS (Std Dev)")
+    ax_var.set_title("Noise Uniformity: Division vs Subtraction")
+    ax_var.legend()
+    ax_var.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.savefig("flatfield_variance_proof.png", dpi=300)
+    print("Saved flatfield_variance_proof.png")
+
 
 if __name__ == "__main__":
     main()
