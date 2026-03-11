@@ -15,7 +15,11 @@ import astropy.units as u
 # --- Configuration ---
 DATA_FILE = Path("plots_output/beam_sn_data.npz")
 OUT_DIR   = Path("plots_output")
+FIGURES_DIR = Path("Figures/real_data")
 PULSAR_COORD = SkyCoord(ra="02:50:00", dec="58:54:00", unit=(u.hourangle, u.deg))
+# Match the axis extent used in the Section 5 simulation beam-layout figure.
+RA_LIM = (38.44979166666667, 47.071041666666666)
+DEC_LIM = (57.02472222222222, 61.43694444444444)
 
 # Publication style (matching Section 5)
 plt.rcParams.update({
@@ -43,6 +47,7 @@ def main():
     DEC = data['DEC']
     SNR = data['SNR']
     beam_ids = data['beam_ids']
+    imax = np.nanargmax(SNR)
     
     print(f"[INFO] Loaded {len(RA)} beams")
     print(f"[INFO] Period: {data['period']:.8f} s, DM: {data['dm']:.3f} pc cm^-3")
@@ -51,18 +56,17 @@ def main():
     finite = np.isfinite(SNR)
     SNR_norm = SNR / np.nanmax(SNR)
     Pnorm = SNR_norm**2  # Power ∝ amplitude^2
-    
-    # Plot (matching Section 5 style)
-    fig, ax = plt.subplots(figsize=(6, 5), dpi=300)
+
+    # Plot with the same panel size and sky extent as the simulation figure.
+    fig, ax = plt.subplots(figsize=(5, 4.5), dpi=300)
     
     # Scatter plot with normalized power
     sc = ax.scatter(RA[finite], DEC[finite], c=Pnorm[finite],
                     cmap="magma", s=80, edgecolor="k", linewidths=0.6)
     
-    # Mark the pulsar position (max S/N beam)
-    imax = np.nanargmax(SNR)
-    ax.scatter(RA[imax], DEC[imax], marker="*", s=40, c="red",
-               edgecolor="k", linewidths=0.8, label="PSR J0250+5854", zorder=10)
+    # Mark the actual pulsar sky position, not the center of the brightest TAB.
+    ax.scatter(PULSAR_COORD.ra.deg, PULSAR_COORD.dec.deg, marker="*", s=40, c="red",
+               label="PSR J0250", zorder=10)
     
     # Failed beams (if any)
     if (~finite).any():
@@ -71,11 +75,13 @@ def main():
     
     ax.set_xlabel("RA (deg)")
     ax.set_ylabel("Dec (deg)")
+    ax.set_xlim(*RA_LIM)
+    ax.set_ylim(*DEC_LIM)
     
-    # Use notation consistent with Section 5
+    # Keep the title aligned with the simpler wording used in the manuscript.
     ax.set_title(r"Measured normalized power")
     
-    # Colorbar with consistent notation
+    # Use the same notation as the simulation panel for easier visual comparison.
     cbar = fig.colorbar(sc, ax=ax, fraction=0.046, pad=0.04)
     cbar.set_label(r"$P_{\rm norm}$")
     
@@ -84,11 +90,15 @@ def main():
     
     # Save
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     outfile = OUT_DIR / "beam_power_j0250.png"
+    figure_outfile = FIGURES_DIR / "beam_power_j0250.png"
     fig.savefig(outfile, bbox_inches="tight", dpi=300)
+    fig.savefig(figure_outfile, bbox_inches="tight", dpi=300)
     plt.close(fig)
     
     print(f"\n[INFO] Saved plot to {outfile}")
+    print(f"[INFO] Saved LaTeX figure to {figure_outfile}")
     print(f"[INFO] Maximum S/N: {np.nanmax(SNR):.2f} at beam {beam_ids[imax]}")
 
 if __name__ == "__main__":
