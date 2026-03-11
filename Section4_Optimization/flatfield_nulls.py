@@ -13,6 +13,7 @@ Produces:
 """
 
 import os
+from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -51,6 +52,7 @@ RXG, RYG = np.meshgrid(np.linspace(-WIDTH, WIDTH, NX, endpoint=True),
 RX = RXG.ravel()
 PTAB = PCEN.spherical_offsets_by(RX * u.deg, RYG.ravel() * u.deg)
 NBEAM = len(PTAB)
+FIGURES_DIR = Path(__file__).resolve().parents[1] / "Figures" / "verification"
 
 
 def build_freqs():
@@ -126,9 +128,12 @@ def plot_null_cut(response_row, neighbor_indices, outfile):
                 label=rf'$1/N_a$ reference ({incoh_level:.3f})')
     plt.xlabel("RA offset (deg)")
     plt.ylabel("Normalized response")
-    plt.legend()
+    plt.legend(fontsize=11)
+    plt.xticks(fontsize=11)
+    plt.yticks(fontsize=11)
     plt.tight_layout()
-    plt.savefig(outfile, dpi=300)
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    plt.savefig(FIGURES_DIR / outfile, dpi=300)
     plt.close()
 
 
@@ -240,7 +245,7 @@ def plot_dynamic_panels(
         
         # Title with S/N only, centered
         full_title = f"{title} (S/N={snr:.1f})"
-        ax_ts.set_title(full_title, fontsize=12, pad=8, loc='center', fontweight='normal')
+        ax_ts.set_title(full_title, fontsize=13, pad=8, loc='center', fontweight='normal')
         
         # Y-ticks for TS: remove them to reduce clutter
         ax_ts.set_yticks([])
@@ -276,15 +281,17 @@ def plot_dynamic_panels(
         
         # Labels
         if i == 0 or i == 3:  # Leftmost panels in each row
-            ax_dyn.set_ylabel("Frequency (MHz)", fontsize=11)
+            ax_dyn.set_ylabel("Frequency (MHz)", fontsize=12)
         else:
             ax_dyn.set_yticklabels([])
         
         
         # X-labels on all panels
-        ax_dyn.set_xlabel("Time (ms)", fontsize=11)
+        ax_dyn.set_xlabel("Time (ms)", fontsize=12)
+        ax_dyn.tick_params(labelsize=11)
             
-    plt.savefig(outfile, dpi=300, bbox_inches='tight')
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    plt.savefig(FIGURES_DIR / outfile, dpi=300, bbox_inches='tight')
     plt.close(fig)
 
 
@@ -295,10 +302,10 @@ def main():
         "font.serif": ["Times New Roman", "Times", "DejaVu Serif", "serif"],
         "font.size": 12,
         "axes.labelsize": 12,
-        "axes.titlesize": 12,
-        "xtick.labelsize": 10,
-        "ytick.labelsize": 10,
-        "legend.fontsize": 10,
+        "axes.titlesize": 13,
+        "xtick.labelsize": 11,
+        "ytick.labelsize": 11,
+        "legend.fontsize": 11,
         "mathtext.fontset": "dejavuserif", # Closest to LaTeX without requiring external latex install
         # "text.usetex": True, # Uncomment if LaTeX is definitely installed in the container
     })
@@ -397,8 +404,11 @@ def main():
         dyn_nullflat_div, dyn_incoh_flat  # Bottom row (centered)
     ]
     labels_list = [
-        "Original Beam", "Average of the null beams", "Incoherent Beam",
-        "Null Flatfield", "Incoherent Flatfield"
+        "Original tied-array target beam",
+        "Smoothed average of 48 null beams",
+        "Smoothed incoherent reference beam",
+        "Target beam after null division",
+        "Target beam after incoherent subtraction",
     ]
 
     # Define common scales for fair comparison

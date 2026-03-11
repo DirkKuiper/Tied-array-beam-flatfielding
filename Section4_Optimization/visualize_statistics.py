@@ -7,6 +7,7 @@ to demonstrate the Central Limit Theorem effect.
 """
 
 import os
+from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 import astropy.units as u
@@ -115,9 +116,9 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
 
 def main():
     # Determine output path BEFORE any chdir
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    output_dir = os.path.dirname(script_dir)  # Go up one level from Section4_Optimization
-    outfile = os.path.join(output_dir, "statistics_histogram.png")
+    output_dir = Path(__file__).resolve().parents[1] / "Figures" / "verification"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    outfile = output_dir / "statistics_histogram.png"
     
     if not os.path.exists("px.npy"):
         if os.path.exists("../px.npy"): os.chdir("..")
@@ -194,7 +195,7 @@ def main():
         "axes.titlesize": 14,
         "xtick.labelsize": 11,
         "ytick.labelsize": 11,
-        "legend.fontsize": 10,
+        "legend.fontsize": 11,
     })
     
     fig, ax = plt.figure(figsize=(10, 6)), plt.gca()
