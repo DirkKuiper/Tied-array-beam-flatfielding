@@ -252,7 +252,7 @@ def main():
     R_floor = 1.0 / np.sqrt(N_A)
     ax2.axhline(R_floor, color="gray", ls="--", lw=1.2, label=r"$1/\sqrt{N_a}$")
 
-    ax2.set_xlabel("Offset from boresight (rad)")
+    ax2.set_xlabel("Offset from PSR J0250+5854 (rad)")
     ax2.set_ylabel(r"$R_k = \frac{1}{N_a}\left|\sum_i e^{j\delta_{ik}}\right|$")
     ax2.legend(loc="upper right", frameon=True, fontsize=9)
 
