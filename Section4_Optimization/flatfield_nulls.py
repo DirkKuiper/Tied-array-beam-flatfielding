@@ -121,7 +121,9 @@ def plot_null_cut(response_row, neighbor_indices, outfile):
                 color='r', s=35, label='Null-selected neighbours')
     plt.scatter(RX[np.argmin(RX**2)], response_row[np.argmin(RX**2)],
                 color='k', s=40, label='Beam of interest')
-    plt.axhline(np.mean(response_row), color='gray', ls='--', label='Incoh baseline')
+    incoh_level = 1.0 / len(STATIONS)
+    plt.axhline(incoh_level, color='k', ls=':',
+                label=rf'$1/N_a$ reference ({incoh_level:.3f})')
     plt.xlabel("RA offset (deg)")
     plt.ylabel("Normalized response")
     plt.legend()
@@ -139,8 +141,11 @@ def timeseries_with_snr(dynamic, on_slice, off_slice, fixed_peak_idx=None):
         # Find peak within the on_slice window
         peak_idx = on_slice[np.argmax(ts[on_slice])]
         
-    on_vals = ts[on_slice]
-    peak_val = np.max(on_vals)  # Use max like map_regimes.py instead of median
+    if fixed_peak_idx is not None:
+        peak_val = ts[peak_idx]
+    else:
+        on_vals = ts[on_slice]
+        peak_val = np.max(on_vals)  # Use max like map_regimes.py instead of median
     
     off_vals = ts[off_slice]
     off_median = np.median(off_vals)
@@ -187,15 +192,21 @@ def smooth_by_downsampling(data, time_factor, freq_factor):
     return upsampled
 
 
-def plot_dynamic_panels(dynamics, titles, on_slice, off_slice, outfile, scales=None, extent=None):
-    n = len(dynamics)
+def plot_dynamic_panels(
+    dynamics,
+    titles,
+    outfile,
+    dt_ms,
+    t0_ms,
+    freqs_mhz,
+    peak_idx,
+    baseline_slice,
+    snrs,
+    scales=None,
+):
     # 5 panels: 3 on top row, 2 centered on bottom row
     fig = plt.figure(figsize=(18, 10))
-    
-    # Find the peak index from the Original Beam (first in list) to use as reference for all
-    # This ensures we calculate S/N at the expected signal location, not tracking noise peaks
-    ts_ref, _, target_peak_idx = timeseries_with_snr(dynamics[0], on_slice, off_slice)
-    
+
     # Define positions for 5 panels: 3 top, 2 bottom centered
     # Use a 2x6 grid to allow centering of bottom panels
     for i, (dyn, title) in enumerate(zip(dynamics, titles)):
@@ -214,24 +225,17 @@ def plot_dynamic_panels(dynamics, titles, on_slice, off_slice, outfile, scales=N
         ax_dyn = fig.add_axes([pos.x0, pos.y0, pos.width, pos.height*0.78])
         ax_container.remove()  # Remove the container subplot
         
-        # Use the fixed target_peak_idx for all panels
-        ts, snr, peak_idx = timeseries_with_snr(dyn, on_slice, off_slice)  # Let each find its own peak
-        
-        # Time axis for time series
-        if extent:
-            t_min, t_max, f_min, f_max = extent
-            t_axis = np.linspace(t_min, t_max, ts.size)
-            # Peak idx in physical units
-            peak_time = t_min + (peak_idx / ts.size) * (t_max - t_min)
-        else:
-            t_axis = np.arange(ts.size)
-            peak_time = peak_idx
+        ts = dyn.mean(axis=1)
+        snr = snrs[i]
+        t_axis = t0_ms + np.arange(ts.size) * dt_ms
+        peak_time = t0_ms + peak_idx * dt_ms
 
         ax_ts.plot(t_axis, ts, color='tab:blue', lw=1)
         ax_ts.set_xlim(t_axis[0], t_axis[-1])
         
         # Reference lines
-        ax_ts.axhline(np.mean(ts[off_slice]), color='gray', ls='--', lw=0.8)
+        baseline = np.mean(ts[baseline_slice])
+        ax_ts.axhline(baseline, color='gray', ls='--', lw=0.8)
         ax_ts.axvline(peak_time, color='k', ls=':', lw=1)
         
         # Title with S/N only, centered
@@ -253,9 +257,22 @@ def plot_dynamic_panels(dynamics, titles, on_slice, off_slice, outfile, scales=N
             vmin, vmax = scales[i]
         else:
             vmin, vmax = np.percentile(dyn, (1, 99))
-            
-        im = ax_dyn.imshow(dyn.T, aspect='auto', origin='lower', cmap='inferno',
-                      vmin=vmin, vmax=vmax, extent=extent)
+
+        extent = [
+            t0_ms,
+            t0_ms + dyn.shape[0] * dt_ms,
+            freqs_mhz.min(),
+            freqs_mhz.max(),
+        ]
+        im = ax_dyn.imshow(
+            dyn.T,
+            aspect='auto',
+            origin='lower',
+            cmap='inferno',
+            vmin=vmin,
+            vmax=vmax,
+            extent=extent,
+        )
         
         # Labels
         if i == 0 or i == 3:  # Leftmost panels in each row
@@ -400,23 +417,34 @@ def main():
         (vmin_div, vmax_div), (vmin_sub, vmax_sub)  # Bottom row: each gets its own scale
     ]
 
-    # Calculate Physical Extent
-    # Time: 0 to N_samples * TSAMP * 1000 (ms)
-    t_duration_ms = dyn_orig_smooth.shape[0] * TSAMP * 1000.0
-    # Freq: Min Freq to Max Freq (MHz)
-    # freqs is in Hz
-    f_min_mhz = freqs.min() / 1e6
-    f_max_mhz = freqs.max() / 1e6
-    
-    # Extent format: [left, right, bottom, top]
-    extent = [0, t_duration_ms, f_min_mhz, f_max_mhz]
+    # Use the full displayed segment for plotting so the figure retains the
+    # original visual context, but keep the corrected physical time axis.
+    snr_values = [
+        timeseries_with_snr(dyn, on_slice, off_slice, fixed_peak_idx=on_idx)[1]
+        for dyn in dynamics_list
+    ]
+
+    sample_dt_ms = TSAMP * NCHAN * 1000.0
+    extent_full = [
+        0.0,
+        dyn_orig_smooth.shape[0] * sample_dt_ms,
+        (freqs[freq_slice] / 1e6).min(),
+        (freqs[freq_slice] / 1e6).max(),
+    ]
+    dynamics_plot = dynamics_list
+    freqs_plot_mhz = freqs[freq_slice] / 1e6
 
     plot_dynamic_panels(
-        dynamics_list,
+        dynamics_plot,
         labels_list,
-        on_slice, off_slice, "flatfield_dynamic_panels.png",
+        "flatfield_dynamic_panels.png",
+        dt_ms=sample_dt_ms,
+        t0_ms=0.0,
+        freqs_mhz=freqs_plot_mhz,
+        peak_idx=on_idx,
+        baseline_slice=off_slice,
+        snrs=snr_values,
         scales=scales_list,
-        extent=extent
     )
 
     print("Saved flatfield_null_response.png and flatfield_dynamic_panels.png")
@@ -430,7 +458,7 @@ def main():
     vmin_div, vmax_div = np.percentile(dyn_nullflat_div, (1, 99))
     
     im_div = axs_comp[0].imshow(dyn_nullflat_div.T, aspect='auto', origin='lower', cmap='inferno',
-                                vmin=vmin_div, vmax=vmax_div, extent=extent)
+                                vmin=vmin_div, vmax=vmax_div, extent=extent_full)
     axs_comp[0].set_ylabel("Frequency (MHz)")
     axs_comp[0].set_title(f"Division Flatfielding (S/N={snr_div:.1f}) | $I_{{on}} / I_{{off}}$")
     fig_comp.colorbar(im_div, ax=axs_comp[0], label="Ratio")
@@ -440,7 +468,7 @@ def main():
     vmin_sub, vmax_sub = np.percentile(dyn_nullflat_sub, (1, 99))
     
     im_sub = axs_comp[1].imshow(dyn_nullflat_sub.T, aspect='auto', origin='lower', cmap='inferno',
-                                vmin=vmin_sub, vmax=vmax_sub, extent=extent)
+                                vmin=vmin_sub, vmax=vmax_sub, extent=extent_full)
     axs_comp[1].set_ylabel("Frequency (MHz)")
     axs_comp[1].set_xlabel("Time (ms)")
     axs_comp[1].set_title(f"Subtraction Flatfielding (S/N={snr_sub:.1f}) | $I_{{on}} - I_{{off}}$")
