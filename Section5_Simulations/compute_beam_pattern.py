@@ -148,6 +148,15 @@ def voltage_beam(lgrid, mgrid, lbeam, mbeam, p, q, r, freq_hz, weights):
                           w[:, None, None] * (ngrid - nbeam))
     return np.sum(weights * np.exp(phase), axis=0)
 
+def imshow_pixel_center(idx, shape, extent):
+    """Return the rendered pixel center used by imshow for array index idx."""
+    i, j = idx
+    ny, nx = shape
+    left, right, bottom, top = extent
+    x = left + (j + 0.5) * (right - left) / nx
+    y = bottom + (i + 0.5) * (top - bottom) / ny
+    return x, y
+
 # ----------------------------- Main -----------------------------
 def main():
     # Beam positions and central TAB
@@ -200,26 +209,30 @@ def main():
     # Plot
     extent = [mgrid.min(), mgrid.max(), lgrid.min(), lgrid.max()]
     origin = "lower"
-    iyc, ixc = np.unravel_index(np.argmin((lgrid - l0)**2 + (mgrid - m0)**2), lgrid.shape)
-    cross_m, cross_l = mgrid[iyc, ixc], lgrid[iyc, ixc]
+    peak_rw = np.unravel_index(np.argmax(Rw), Rw.shape)
+    peak_p = np.unravel_index(np.argmax(P_norm), P_norm.shape)
+    peak_env = np.unravel_index(np.argmax(envelope), envelope.shape)
+    peak_rw_xy = imshow_pixel_center(peak_rw, Rw.shape, extent)
+    peak_p_xy = imshow_pixel_center(peak_p, P_norm.shape, extent)
+    peak_env_xy = imshow_pixel_center(peak_env, envelope.shape, extent)
 
     fig, axs = plt.subplots(1, 3, figsize=(11, 4), dpi=200)
     im0 = axs[0].imshow(Rw, extent=extent, origin=origin, cmap="viridis", vmin=0, vmax=1)
-    axs[0].plot(cross_m, cross_l, marker="o", ms=10, mfc="none", mec="white", mew=2, linestyle="none")
+    axs[0].plot(peak_rw_xy[0], peak_rw_xy[1], marker="o", ms=10, mfc="none", mec="white", mew=2, linestyle="none")
     axs[0].set_title(r"$R_w(\ell,m) = |b_k| / \sum_i A_i$")
     axs[0].set_xlabel("m"); axs[0].set_ylabel("l")
     c0 = fig.colorbar(im0, ax=axs[0], fraction=0.046, pad=0.04)
     c0.set_label(r"$R_w$")
 
     im1 = axs[1].imshow(P_norm, extent=extent, origin=origin, cmap="magma", vmin=0, vmax=1)
-    axs[1].plot(cross_m, cross_l, marker="o", ms=10, mfc="none", mec="white", mew=2, linestyle="none")
+    axs[1].plot(peak_p_xy[0], peak_p_xy[1], marker="o", ms=10, mfc="none", mec="white", mew=2, linestyle="none")
     axs[1].set_title(r"$P_{\rm norm}(\ell,m) = |b_k|^2 / (\sum_i A_i)^2$")
     axs[1].set_xlabel("m"); axs[1].set_ylabel("l")
     c1 = fig.colorbar(im1, ax=axs[1], fraction=0.046, pad=0.04)
     c1.set_label(r"$P_{\rm norm}$")
 
     im2 = axs[2].imshow(envelope, extent=extent, origin=origin, cmap="cividis", vmin=0, vmax=1)
-    axs[2].plot(cross_m, cross_l, marker="o", ms=10, mfc="none", mec="white", mew=2, linestyle="none")
+    axs[2].plot(peak_env_xy[0], peak_env_xy[1], marker="o", ms=10, mfc="none", mec="white", mew=2, linestyle="none")
     axs[2].set_title(r"Station envelope $\sum_i A_i$ (normalized)")
     axs[2].set_xlabel("m"); axs[2].set_ylabel("l")
     c2 = fig.colorbar(im2, ax=axs[2], fraction=0.046, pad=0.04)
