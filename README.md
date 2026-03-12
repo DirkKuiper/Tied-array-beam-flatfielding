@@ -1,6 +1,6 @@
-# Flatfielding Paper Reproducibility Repository
+# Flatfielding Paper Files
 
-This repository contains the code, figure products, and reduced data products
+This repository contains the scripts, figure files, and reduced data products
 used for the beam-flatfielding paper.
 
 ## Layout
@@ -14,8 +14,9 @@ used for the beam-flatfielding paper.
 - `data/`: local reduced inputs for Section 2 and Section 4.
 - `plots_output/`: cached reduced real-data products used by fast plotting scripts.
 - `latex/`: manuscript source.
-- `zenodo/`: Zenodo release notes and upload checklist.
-- `tools/build_zenodo_release.py`: builds a clean Zenodo upload directory.
+- `zenodo/`: notes on the Zenodo upload contents.
+- `tools/build_zenodo_release.py`: collects a Zenodo upload directory from the
+  repository and the local reduced data products.
 
 ## Dependencies
 
@@ -70,28 +71,24 @@ Figures/real_data/folded_ff.png
 Figures/real_data/folded_og.png
 ```
 
-## Zenodo Release
+## Zenodo Upload
 
-Build a clean Zenodo staging directory with:
+To collect the Zenodo upload directory, run:
 
 ```bash
 python tools/build_zenodo_release.py
 ```
 
-By default this writes:
+This writes, by default:
 
 ```text
 dist/flatfielding-paper-zenodo/
 ```
 
-The staging directory contains:
+The output directory contains:
 
 - source scripts needed for the paper
 - frozen manuscript figures
 - reduced `.npy`, `.npz`, FITS, and `.singlepulse` inputs needed to rerun the
   published figures
-- Zenodo-specific documentation and upload notes
-
-See [zenodo/README.md](/home/euflash-dkuiper/cs/paper_plots_code/zenodo/README.md)
-and [zenodo/UPLOAD_CHECKLIST.md](/home/euflash-dkuiper/cs/paper_plots_code/zenodo/UPLOAD_CHECKLIST.md)
-for the exact contents and final upload steps.
+- short notes on the uploaded contents

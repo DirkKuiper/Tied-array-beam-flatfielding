@@ -17,7 +17,6 @@ STATIC_FILES = [
     "requirements.txt",
     "latex/main.tex",
     "zenodo/README.md",
-    "zenodo/UPLOAD_CHECKLIST.md",
 ]
 
 SOURCE_GLOBS = [
