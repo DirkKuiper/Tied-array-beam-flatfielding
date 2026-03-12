@@ -7,10 +7,17 @@ Outputs: <basename>_folded_profile.png in plots_output/
 """
 
 from pathlib import Path
+import sys
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from astropy.io import fits
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from common.real_data_paths import ff_fits_path, og_fits_path
 
 # --- Constants ---
 TSUB         = 60.0        # seconds per sub-integration in folded cube
@@ -21,9 +28,9 @@ Z_IMP        = 7.0         # robust impulsive threshold (per-time)
 POST_MAD_Z   = 7.7         # post-fold per-channel RMS pruning
 
 # --- Configuration ---
-# Hardcoded paths as requested
-FF_FILE = Path("/project/euflash/Data/flatfielding/ff_fits/L600877_SAP001_B027_ff.fits")
-OG_FILE = Path("/project/euflash/Data/flatfielding/og_fits/L600877_SAP001_B027.fits")
+# Default to packaged reduced files, falling back to the local project area.
+FF_FILE = ff_fits_path("L600877_SAP001_B027_ff.fits")
+OG_FILE = og_fits_path("L600877_SAP001_B027.fits")
 DM      = 45.185         # pc cm^-3 (refined value matching old run)
 PERIOD  = 23.533755      # s (precise ephemeris value)
 OUT_DIR = Path("plots_output")

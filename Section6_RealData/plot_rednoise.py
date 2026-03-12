@@ -7,6 +7,7 @@ panel that compares the local contrast of the first seven harmonics.
 """
 
 from pathlib import Path
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -17,8 +18,13 @@ from astropy.io import fits
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-FF_FILE = Path("/project/euflash/Data/flatfielding/ff_fits/L600877_SAP001_B027_ff.fits")
-OG_FILE = Path("/project/euflash/Data/flatfielding/og_fits/L600877_SAP001_B027.fits")
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from common.real_data_paths import ff_fits_path, og_fits_path
+
+FF_FILE = ff_fits_path("L600877_SAP001_B027_ff.fits")
+OG_FILE = og_fits_path("L600877_SAP001_B027.fits")
 OUT_DIRS = [
     REPO_ROOT / "Figures" / "real_data",
     SCRIPT_DIR / "plots_output",

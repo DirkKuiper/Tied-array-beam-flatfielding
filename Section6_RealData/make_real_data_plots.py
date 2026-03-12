@@ -4,9 +4,16 @@ Script to generate plots for Section 6 (Real Data) of the paper.
 """
 
 from pathlib import Path
+import sys
 import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from common.real_data_paths import sps_ff_dir, sps_og_dir
 
 # Publication-ish serif look without LaTeX
 matplotlib.rcParams.update({
@@ -22,8 +29,8 @@ matplotlib.rcParams.update({
 })
 
 # Where PRESTO outputs live
-DIR_FF = Path("/project/euflash/Data/flatfielding/sps/ff")
-DIR_OG = Path("/project/euflash/Data/flatfielding/sps/og")
+DIR_FF = sps_ff_dir()
+DIR_OG = sps_og_dir()
 
 # Controls for binning / visuals
 DM_BIN   = 0.2     # pc cm^-3
