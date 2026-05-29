@@ -5,13 +5,20 @@ Downsamples time to make plotting manageable.
 """
 
 from pathlib import Path
+import sys
 import numpy as np
 import matplotlib.pyplot as plt
 from astropy.io import fits
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from common.real_data_paths import ff_fits_path, og_fits_path
+
 # --- Constants ---
-FF_FILE = Path("/project/euflash/Data/flatfielding/ff_fits/L600877_SAP001_B027_ff.fits")
-OG_FILE = Path("/project/euflash/Data/flatfielding/og_fits/L600877_SAP001_B027.fits")
+FF_FILE = ff_fits_path("L600877_SAP001_B027_ff.fits")
+OG_FILE = og_fits_path("L600877_SAP001_B027.fits")
 OUT_DIR = Path("plots_output")
 DS_FACTOR = 100  # Downsample time by this factor
 

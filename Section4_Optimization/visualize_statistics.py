@@ -19,6 +19,7 @@ from scipy.stats import norm, chi2
 import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../common')))
 from weights import compute_weights
+from paths import get_data_path
 
 # --- Constants from flatfield_nulls.py ---
 TSAMP = 5.12e-6
@@ -120,13 +121,9 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     outfile = output_dir / "statistics_histogram.png"
     
-    if not os.path.exists("px.npy"):
-        if os.path.exists("../px.npy"): os.chdir("..")
-        elif not os.path.exists("px.npy"): raise FileNotFoundError("px.npy not found")
-             
     print("Loading data...")
-    px = np.load("px.npy")
-    py = np.load("py.npy")
+    px = np.load(get_data_path("px.npy"))
+    py = np.load(get_data_path("py.npy"))
     freqs = build_freqs()
     weights = compute_weights(PCEN, PTAB, LOC, T_CENTER, freqs, STATIONS)
     px_dd = dedisperse(px, freqs)

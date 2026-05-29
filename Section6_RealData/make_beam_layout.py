@@ -8,12 +8,19 @@ Outputs: beam_power_j0250.png in plots_output/
 
 from pathlib import Path
 import glob
+import sys
 import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
 from astropy.coordinates import SkyCoord
 import astropy.units as u
 from astropy.io import fits
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from common.real_data_paths import og_fits_dir
 
 # --- Constants ---
 TSUB         = 60.0
@@ -24,7 +31,7 @@ Z_IMP        = 7.0
 POST_MAD_Z   = 4.0  # More lenient for beam map
 
 # --- Configuration ---
-DATA_GLOB = "/project/euflash/Data/flatfielding/og_fits/L600877_SAP001_B*.fits"
+DATA_GLOB = str(og_fits_dir() / "L600877_SAP001_B*.fits")
 PERIOD    = 23.53375458  # s
 DM        = 45.185       # pc cm^-3
 OUT_DIR   = Path("plots_output")

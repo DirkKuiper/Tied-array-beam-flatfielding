@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """
-Make publication-style folded dynamic spectrum + profile figures
+Make publication-style folded dynamic spectrum and profile figures
 for a flatfielded and an original TAB FITS file.
 
-Outputs: <basename>_folded_profile.png in plots_output/
+Outputs individual folded-profile figures and a profile-comparison figure.
 """
 
 from pathlib import Path
+import sys
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from astropy.io import fits
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from common.real_data_paths import ff_fits_path, og_fits_path
 
 # --- Constants ---
 TSUB         = 60.0        # seconds per sub-integration in folded cube
@@ -21,12 +28,13 @@ Z_IMP        = 7.0         # robust impulsive threshold (per-time)
 POST_MAD_Z   = 7.7         # post-fold per-channel RMS pruning
 
 # --- Configuration ---
-# Hardcoded paths as requested
-FF_FILE = Path("/project/euflash/Data/flatfielding/ff_fits/L600877_SAP001_B027_ff.fits")
-OG_FILE = Path("/project/euflash/Data/flatfielding/og_fits/L600877_SAP001_B027.fits")
+# Default to packaged reduced files, falling back to the local project area.
+FF_FILE = ff_fits_path("L600877_SAP001_B027_ff.fits")
+OG_FILE = og_fits_path("L600877_SAP001_B027.fits")
 DM      = 45.185         # pc cm^-3 (refined value matching old run)
 PERIOD  = 23.533755      # s (precise ephemeris value)
-OUT_DIR = Path("plots_output")
+OUT_DIR = REPO_ROOT / "plots_output"
+FIGURES_DIR = REPO_ROOT / "Figures" / "real_data"
 
 # --- Functions from folded_profile.py ---
 
@@ -184,10 +192,9 @@ def tidy(ax):
     ax.spines["right"].set_visible(False)
     return ax
 
-def make_figure(fname, DM, PERIOD, outdir=None):
+def process_folded(fname, DM, PERIOD):
     """
-    End-to-end: read FITS, mask, fold, prune channels, detrend, S/N, and plot.
-    Returns S/N and number of good channels.
+    End-to-end: read FITS, mask, fold, prune channels, detrend, and measure S/N.
     """
     print(f"[PROCESS] Processing {fname}...")
     I, hdr       = read_fits_oriented(fname)
@@ -219,6 +226,29 @@ def make_figure(fname, DM, PERIOD, outdir=None):
     # Final profile + S/N
     prof = np.nanmean(zprof_detr, axis=0)
     sn   = profile_sn(prof, on_bins, off_bins)
+
+    return {
+        "path": Path(fname),
+        "freqs": freqs,
+        "profile": prof,
+        "zprof_detr": zprof_detr,
+        "on_bins": on_bins,
+        "off_bins": off_bins,
+        "sn": sn,
+        "good_ch": good_ch,
+        "nchan": good_ch.size,
+        "good": int(np.sum(good_ch)),
+        "prefold_frac": float(np.mean(mask_prefold)),
+    }
+
+
+def plot_folded_product(product, outdir=None):
+    """Plot one folded dynamic spectrum and frequency-summed profile."""
+    fname = product["path"]
+    freqs = product["freqs"]
+    prof = product["profile"]
+    zprof_detr = product["zprof_detr"]
+    sn = product["sn"]
 
     # Color scaling
     finite_vals = zprof_detr[np.isfinite(zprof_detr)]
@@ -281,11 +311,116 @@ def make_figure(fname, DM, PERIOD, outdir=None):
     plt.close(fig)
     print(f"[PLOT] Saved {png}")
 
-    return sn, int(np.sum(good_ch)), good_ch.size, float(np.mean(mask_prefold))
+    return png
+
+
+def baseline_subtract_and_normalize(profile, off_idx):
+    """Return an off-pulse baseline-subtracted, peak-normalized profile."""
+    y = np.asarray(profile, dtype=float).copy()
+    baseline = np.nanmedian(y[off_idx])
+    y -= baseline
+    peak = np.nanmax(y)
+    if not np.isfinite(peak) or peak == 0.0:
+        return y
+    return y / peak
+
+
+def align_profile(reference, target, max_shift=8):
+    """Roll target by a small integer shift that maximizes profile correlation."""
+    best_shift = 0
+    best_score = -np.inf
+    ref = np.asarray(reference, dtype=float)
+    tgt = np.asarray(target, dtype=float)
+    for shift in range(-max_shift, max_shift + 1):
+        rolled = np.roll(tgt, shift)
+        good = np.isfinite(ref) & np.isfinite(rolled)
+        if not np.any(good):
+            continue
+        score = float(np.dot(ref[good], rolled[good]))
+        if score > best_score:
+            best_score = score
+            best_shift = shift
+    return np.roll(tgt, best_shift), best_shift
+
+
+def plot_profile_comparison(ff_product, og_product):
+    """Plot expanded normalized profiles with a residual panel."""
+    set_pub_style()
+
+    prof_ff = baseline_subtract_and_normalize(ff_product["profile"], ff_product["off_bins"])
+    prof_og = baseline_subtract_and_normalize(og_product["profile"], ff_product["off_bins"])
+    if prof_ff.size != prof_og.size:
+        raise ValueError("Folded profiles have incompatible phase-bin counts")
+
+    prof_og, shift = align_profile(prof_ff, prof_og)
+    phase = np.linspace(0.0, 1.0, prof_ff.size, endpoint=False)
+    peak_idx = int(np.nanargmax(0.5 * (prof_ff + prof_og)))
+    rel_phase = ((phase - phase[peak_idx] + 0.5) % 1.0) - 0.5
+    window = np.abs(rel_phase) <= 0.055
+    order = np.argsort(rel_phase[window])
+
+    x = rel_phase[window][order]
+    ff_zoom = prof_ff[window][order]
+    og_zoom = prof_og[window][order]
+    residual = ff_zoom - og_zoom
+
+    fig, (ax_profile, ax_resid) = plt.subplots(
+        2,
+        1,
+        figsize=(7.2, 4.5),
+        sharex=True,
+        gridspec_kw={"height_ratios": [3.0, 1.15], "hspace": 0.06},
+    )
+
+    ax_profile.plot(x, og_zoom, color="0.45", lw=1.5, label="Original")
+    ax_profile.plot(x, ff_zoom, color="tab:blue", lw=1.5, label="Flatfielded")
+    ax_profile.set_ylabel("Normalized profile")
+    ax_profile.legend(frameon=False, loc="upper right")
+    ax_profile.spines["top"].set_visible(False)
+    ax_profile.spines["right"].set_visible(False)
+    ax_profile.text(
+        0.02,
+        0.88,
+        rf"S/N$_{{\rm orig}}={og_product['sn']:.2f}$, S/N$_{{\rm ff}}={ff_product['sn']:.2f}$",
+        transform=ax_profile.transAxes,
+        fontsize=10,
+    )
+    if shift:
+        ax_profile.text(
+            0.02,
+            0.76,
+            f"Original aligned by {shift:+d} phase bin",
+            transform=ax_profile.transAxes,
+            fontsize=9,
+            color="0.35",
+        )
+
+    ax_resid.axhline(0.0, color="0.25", lw=0.8, ls=":")
+    ax_resid.plot(x, residual, color="0.15", lw=1.2)
+    ax_resid.set_ylabel("FF - original")
+    ax_resid.set_xlabel("Pulse phase relative to peak")
+    ax_resid.spines["top"].set_visible(False)
+    ax_resid.spines["right"].set_visible(False)
+
+    for ax in (ax_profile, ax_resid):
+        ax.set_xlim(float(x.min()), float(x.max()))
+        ax.grid(True, axis="x", ls=":", alpha=0.25)
+
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    for outfile in [
+        FIGURES_DIR / "folded_profile_comparison.png",
+        OUT_DIR / "folded_profile_comparison.png",
+    ]:
+        fig.savefig(outfile, dpi=300, bbox_inches="tight")
+        print(f"[PLOT] Saved {outfile}")
+    plt.close(fig)
+
 
 def main():
     print("[INFO] Starting folded profile generation...")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     # Check if files exist
     if not FF_FILE.exists():
@@ -296,22 +431,26 @@ def main():
         return
 
     print("\n[Flatfielded]")
-    sn_f, good_f, nchan_f, prefold_frac_f = make_figure(FF_FILE, DM, PERIOD, OUT_DIR)
-    print(f"  S/N                : {sn_f:.2f}")
-    print(f"  Good channels      : {good_f}/{nchan_f} ({100.0*good_f/nchan_f:.2f}%)")
-    print(f"  Prefold masked frac: {prefold_frac_f:.3f}")
+    ff_product = process_folded(FF_FILE, DM, PERIOD)
+    plot_folded_product(ff_product, OUT_DIR)
+    print(f"  S/N                : {ff_product['sn']:.2f}")
+    print(f"  Good channels      : {ff_product['good']}/{ff_product['nchan']} ({100.0*ff_product['good']/ff_product['nchan']:.2f}%)")
+    print(f"  Prefold masked frac: {ff_product['prefold_frac']:.3f}")
 
     print("\n[Original]")
-    sn_o, good_o, nchan_o, prefold_frac_o = make_figure(OG_FILE, DM, PERIOD, OUT_DIR)
-    print(f"  S/N                : {sn_o:.2f}")
-    print(f"  Good channels      : {good_o}/{nchan_o} ({100.0*good_o/nchan_o:.2f}%)")
-    print(f"  Prefold masked frac: {prefold_frac_o:.3f}")
+    og_product = process_folded(OG_FILE, DM, PERIOD)
+    plot_folded_product(og_product, OUT_DIR)
+    print(f"  S/N                : {og_product['sn']:.2f}")
+    print(f"  Good channels      : {og_product['good']}/{og_product['nchan']} ({100.0*og_product['good']/og_product['nchan']:.2f}%)")
+    print(f"  Prefold masked frac: {og_product['prefold_frac']:.3f}")
+
+    plot_profile_comparison(ff_product, og_product)
 
     # Quick delta summary
-    dg = good_f - good_o
+    dg = ff_product["good"] - og_product["good"]
     print("\n[Summary]")
-    print(f"  Δ good channels (FF - OG): {dg}  ({(100.0*dg/nchan_o):+.2f} pp)")
-    print(f"  Δ S/N (FF - OG): {sn_f - sn_o:+.2f}")
+    print(f"  Delta good channels (FF - OG): {dg}  ({(100.0*dg/og_product['nchan']):+.2f} pp)")
+    print(f"  Delta S/N (FF - OG): {ff_product['sn'] - og_product['sn']:+.2f}")
     print(f"  Figures saved in {OUT_DIR}")
 
 if __name__ == "__main__":
