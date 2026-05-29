@@ -42,6 +42,7 @@ PAPER_FIGURES = [
     "Figures/real_data/rednoise_comparison.png",
     "Figures/real_data/folded_ff.png",
     "Figures/real_data/folded_og.png",
+    "Figures/real_data/folded_profile_comparison.png",
 ]
 
 REDUCED_PRODUCTS = [

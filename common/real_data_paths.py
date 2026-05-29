@@ -4,6 +4,7 @@ import os
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGED_REAL_DATA_ROOT = REPO_ROOT / "data" / "real_data"
+ZENODO_STAGING_REAL_DATA_ROOT = REPO_ROOT / "dist" / "flatfielding-paper-zenodo" / "data" / "real_data"
 PROJECT_REAL_DATA_ROOT = Path("/project/euflash/Data/flatfielding")
 
 
@@ -12,6 +13,7 @@ def _candidate_roots():
     if env_root:
         yield Path(env_root)
     yield PACKAGED_REAL_DATA_ROOT
+    yield ZENODO_STAGING_REAL_DATA_ROOT
     yield PROJECT_REAL_DATA_ROOT
 
 
